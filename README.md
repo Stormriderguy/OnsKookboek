@@ -97,7 +97,7 @@ Onder de bereiding van elk recept staat **Voedingswaarde**: per persoon (calorie
 
 De app onthoudt op elk apparaat hoe het kookboek er de laatste keer uitzag. Daardoor staat het er meteen als je de app opent, en wordt het daarna op de achtergrond bijgewerkt. Zonder internet kun je de recepten (en de foto's die je al eens zag) gewoon lezen; toevoegen en wijzigen kan dan niet.
 
-- **Foto's op maat:** Vercel maakt van elke foto een kleine versie voor het overzicht (±30 kB in plaats van 250 kB tot 4 MB) en een scherpe voor het recept zelf. Dat gaat vanzelf en valt ruim binnen het gratis plan. Lukt het een keer niet, dan toont de app de foto zoals hij is geüpload.
+- **Foto's op maat:** Vercel maakt van elke foto een kleine versie voor het overzicht (enkele tientallen kB in plaats van 250 kB tot 4 MB) en een scherpe voor het recept zelf. Dat gaat vanzelf en valt ruim binnen het gratis plan. Lukt het een keer niet, dan toont de app de foto zoals hij is geüpload.
 - **Nieuwe versie:** na een wijziging aan de app verschijnt bij wie hem open heeft de melding "Er is een nieuwe versie van het kookboek" met de knop **Vernieuwen**. Wie de app later opent, krijgt de nieuwe versie bij de tweede keer openen (de eerste keer haalt hij hem op de achtergrond op).
 - **Ander Supabase-project?** Zet dan het nieuwe adres ook in `vercel.json` bij `images` → `hostname`, anders worden de foto's niet meer verkleind.
 - **Op je eigen computer** (`npm run dev`) staat dit uit: daar zie je altijd de nieuwste code en de foto's zoals ze zijn geüpload.

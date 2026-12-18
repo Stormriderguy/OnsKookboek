@@ -19,13 +19,13 @@ export function photoUrl(path: string): string {
  * Widths and quality Vercel's image optimizer may make. Keep them equal to `images` in vercel.json:
  * the optimizer refuses any other width or quality.
  */
-export const PHOTO_WIDTHS = [320, 640, 1080, 1600] as const;
+export const PHOTO_WIDTHS = [320, 480, 640, 1080, 1600] as const;
 const PHOTO_QUALITY = 75;
 
 /** Scaled photos only exist on Vercel; `npm run dev` shows the uploaded photo. */
 export const SCALED_PHOTOS = import.meta.env.PROD;
 
-/** The photo scaled down to `width` pixels as WebP, made once by Vercel and then kept on its CDN. */
+/** The photo scaled down to `width` pixels (as AVIF or WebP), made once by Vercel and then kept on its CDN. */
 export function scaledPhotoUrl(path: string, width: (typeof PHOTO_WIDTHS)[number]): string {
   return `/_vercel/image?url=${encodeURIComponent(photoUrl(path))}&w=${width}&q=${PHOTO_QUALITY}`;
 }

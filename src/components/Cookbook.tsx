@@ -495,8 +495,10 @@ const RecipeCard = memo(function RecipeCard({ recipe: r, author, fav, eager, onO
             key={photo}
             path={photo}
             alt=""
-            widths={[320, 640]}
-            sizes="(max-width: 560px) 46vw, 290px"
+            widths={[320, 480, 640]}
+            // A card is ±46% of a phone's width. Stated smaller on purpose: phones then take the 480 px version,
+            // still sharp, and a third lighter than 640 px (the optimizer can't crop, and most photos are upright).
+            sizes="(max-width: 560px) 36vw, 290px"
             eager={eager}
             onBroken={() => setBroken(photo)}
           />

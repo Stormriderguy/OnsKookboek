@@ -20,8 +20,8 @@ type Props = {
 };
 
 /**
- * A recipe photo, scaled to the screen by Vercel's image optimizer (a card needs ±30 kB instead of the
- * 250 kB to 4 MB that was uploaded). If the scaled version can't be made, the uploaded photo is shown.
+ * A recipe photo, scaled to the screen by Vercel's image optimizer (a card needs a few tens of kB instead of
+ * the 250 kB to 4 MB that was uploaded). If the scaled version can't be made, the uploaded photo is shown.
  */
 export function Photo({ path, alt, widths, sizes, eager, placeholder, onBroken }: Props) {
   const [original, setOriginal] = useState(!SCALED_PHOTOS);

@@ -6,7 +6,7 @@
   },
   "crons": [{ "path": "/api/pdf", "schedule": "0 3 * * 1" }],
   "images": {
-    "sizes": [320, 640, 1080, 1600],
+    "sizes": [320, 480, 640, 1080, 1600],
     "remotePatterns": [
       {
         "protocol": "https",
@@ -18,7 +18,7 @@
     ],
     "minimumCacheTTL": 31536000,
     "qualities": [75],
-    "formats": ["image/webp"]
+    "formats": ["image/avif", "image/webp"]
   },
   "headers": [
     {
