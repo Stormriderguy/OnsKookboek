@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { canShareFile, recipePdf, saveFile, shareFile } from "../pdf";
-import { photoUrl } from "../supabase";
 import type { Recipe } from "../types";
 import { fmtDate, fmtQty, parseQty } from "../util";
 import { Meta } from "./Cookbook";
 import { Nutrition } from "./Nutrition";
+import { loadedPhoto, Photo } from "./Photo";
 import { XIcon } from "./Icons";
 import { Sheet } from "./Sheet";
 
@@ -232,6 +232,9 @@ function Gallery({ photos, title }: { photos: string[]; title: string }) {
   const [current, setCurrent] = useState(0);
   const [broken, setBroken] = useState<Set<string>>(new Set());
   const shown = photos.filter((p) => !broken.has(p));
+  // The small photo from the card is already there: show it at once, the sharp one takes its place when it arrives.
+  const first = photos[0];
+  const placeholder = useMemo(() => (first ? loadedPhoto(first) : undefined), [first]);
   if (!shown.length) return null;
   return (
     <div>
@@ -244,11 +247,16 @@ function Gallery({ photos, title }: { photos: string[]; title: string }) {
         }}
       >
         {shown.map((p, ix) => (
-          <img
+          <Photo
             key={p}
-            src={photoUrl(p)}
+            path={p}
             alt={shown.length > 1 ? `${title}, foto ${ix + 1} van ${shown.length}` : title}
-            onError={() => setBroken((b) => new Set(b).add(p))}
+            widths={[640, 1080, 1600]}
+            // Slightly under the real width on purpose: a phone then takes the 1080 px version, which is sharp enough.
+            sizes="(max-width: 760px) 80vw, 760px"
+            eager={ix === 0}
+            placeholder={p === first ? placeholder : undefined}
+            onBroken={() => setBroken((b) => new Set(b).add(p))}
           />
         ))}
       </div>

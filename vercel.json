@@ -4,5 +4,30 @@
     "api/pdf.ts": { "maxDuration": 300 },
     "api/scan.ts": { "maxDuration": 120 }
   },
-  "crons": [{ "path": "/api/pdf", "schedule": "0 3 * * 1" }]
+  "crons": [{ "path": "/api/pdf", "schedule": "0 3 * * 1" }],
+  "images": {
+    "sizes": [320, 640, 1080, 1600],
+    "remotePatterns": [
+      {
+        "protocol": "https",
+        "hostname": "tawzjhnropjocehnkopx.supabase.co",
+        "port": "",
+        "pathname": "^/storage/v1/object/public/recipe-photos/.*$",
+        "search": ""
+      }
+    ],
+    "minimumCacheTTL": 31536000,
+    "qualities": [75],
+    "formats": ["image/webp"]
+  },
+  "headers": [
+    {
+      "source": "/assets/(.*)",
+      "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
+    },
+    {
+      "source": "/sw.js",
+      "headers": [{ "key": "Cache-Control", "value": "no-cache" }]
+    }
+  ]
 }

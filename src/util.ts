@@ -85,16 +85,38 @@ export async function cropSmall(
   }
 }
 
+/**
+ * Decodes a photo, upright. Tries the fast way first; older phones (iPhones before iOS 17) refuse its option
+ * for the orientation, and then an ordinary image element does the job.
+ */
+async function decode(file: Blob): Promise<{ source: CanvasImageSource; width: number; height: number; done: () => void }> {
+  try {
+    const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+    return { source: bitmap, width: bitmap.width, height: bitmap.height, done: () => bitmap.close() };
+  } catch {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      return { source: img, width: img.naturalWidth, height: img.naturalHeight, done: () => URL.revokeObjectURL(url) };
+    } catch (e) {
+      URL.revokeObjectURL(url);
+      throw e;
+    }
+  }
+}
+
 /** Scale a photo down to max 1600 px (or `MAX`) on the longest side, as JPEG 0.85. */
 export async function shrink(file: File, MAX = 1600): Promise<Blob> {
   try {
-    const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
-    const scale = Math.min(1, MAX / Math.max(bitmap.width, bitmap.height));
+    const photo = await decode(file);
+    const scale = Math.min(1, MAX / Math.max(photo.width, photo.height));
     const canvas = document.createElement("canvas");
-    canvas.width = Math.round(bitmap.width * scale);
-    canvas.height = Math.round(bitmap.height * scale);
-    canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    bitmap.close();
+    canvas.width = Math.round(photo.width * scale);
+    canvas.height = Math.round(photo.height * scale);
+    canvas.getContext("2d")!.drawImage(photo.source, 0, 0, canvas.width, canvas.height);
+    photo.done();
     const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, "image/jpeg", 0.85));
     if (blob) return blob;
   } catch {

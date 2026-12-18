@@ -1,4 +1,4 @@
-# Overdracht Ons Kookboek (stand 8 november 2026)
+# Overdracht Ons Kookboek (stand 18 december 2026)
 
 Lees ook `CLAUDE.md` (projectopdracht) en `README.md` (stappen voor de eigenaar).
 
@@ -24,6 +24,16 @@ Vite + React + TypeScript, gewone CSS met design tokens (stijl A oudroze en sali
 - `src/components/RecipeDetail.tsx` en `RecipeEditor.tsx`: recept bekijken, en toevoegen/bewerken met foto's en de scanknop.
 - `api/scan.ts`: Vercel-functie die een receptfoto laat lezen door Claude Haiku 5.5. `src/aiScan.ts` roept hem aan, `normalizeParsed` in `src/parseRecipe.ts` maakt het resultaat passend.
 - `supabase/schema.sql`: tabellen, beveiliging, toegangscode, foto-opslag en Realtime.
+
+## Snelheid (18 december 2026, branch `sneller`)
+Gemeten met een nagebootste telefoonverbinding (9 Mbit/s, 165 ms vertraging; nepdata met 30 recepten en foto's van dezelfde grootte als de echte): opnieuw openen toonde de recepten na 2,8 s, nu na 0,2 s; het hele overzicht doorscrollen kostte 15,4 MB aan foto's, nu 0,7 MB.
+- **Meteen beginnen met wat het apparaat onthoudt** (`src/cache.ts`, localStorage `kookboek-cache-v1`): naam + gebruikers-id, recepten, favorieten en namen. `App.tsx` toont het kookboek direct en zet `live` pas aan als de login bevestigd is; `Cookbook` haalt alleen bij `live` iets van het netwerk en schrijft pas terug naar het geheugen als het netwerk heeft geantwoord (`fresh`). Geen login meer, geen profiel meer of een andere gebruiker: het geheugen wordt gewist. Zonder verbinding met een verlopen login blijft de app op het geheugen staan (geen codescherm).
+- **Foto's op maat** (`src/components/Photo.tsx`, `scaledPhotoUrl` in `src/supabase.ts`): `/_vercel/image?url=…&w=…&q=75`, ingesteld bij `images` in `vercel.json` (breedtes 320/640/1080/1600, WebP, alleen de map `recipe-photos` van dit Supabase-project). De breedtes en kwaliteit staan dubbel in `supabase.ts` en `vercel.json`: gelijk houden, anders weigert Vercel. Mislukt de verkleinde versie, dan laadt `Photo` de geüploade foto. Het recept toont eerst de foto uit de kaart (`loadedPhoto`) en daarna de scherpe. Bij `npm run dev` altijd de geüploade foto.
+- **Service worker** (`service-worker.js` in de hoofdmap; `vite.config.ts` vult de bestandenlijst in en schrijft `/sw.js`; aanmelden in `src/offline.ts`, alleen in de gebouwde versie): bewaart de app zelf, de lettertypes en getoonde foto's op het apparaat. `/api`, de database en de login gaan nooit via de service worker. Nieuwe versie: de service worker neemt het meteen over, open vensters krijgen de melding "Er is een nieuwe versie" (`NEW_VERSION_EVENT`). **Noodstop** staat bovenin `service-worker.js`. Let op bij testen na een push: de eerste keer openen toont nog de vorige versie; herladen of **Vernieuwen** geeft de nieuwe.
+- **Verder:** lettertypes houden de pagina niet meer op (`index.html`), verbinding met Supabase wordt alvast opgezet, bestanden in `/assets` zijn een jaar houdbaar (`headers` in `vercel.json`; ze werden bij elke start opnieuw gecontroleerd), React en Supabase staan in eigen bestanden (`manualChunks`), kaarten worden alleen opnieuw getekend als hun recept verandert, voedingswaarden van een eerder geopend recept staan er direct (`knownNutrition`).
+- **Verkleinen bij uploaden** (`shrink` in `src/util.ts`): lukt de snelle manier niet (oudere iPhones), dan via een gewoon `Image`-element. Drie bestaande foto's zijn 3 tot 4 MB omdat verkleinen toen mislukte; ze worden nu op maat getoond, de originelen staan nog in Supabase.
+- **Getest** met nepdata in een telefoonvenster (28 controles: eerste bezoek, heropenen, offline met verlopen login, weer online, nieuwe versie, zonder verkleinde foto's, niet ingelogd, login weg, andere gebruiker). **Nog niet live getest:** de verkleinde foto's op Vercel met de echte foto's, Realtime na de wijziging, en de service worker op een iPhone.
+- Niet gedaan: de app in stukken laden (levert ±10 kB op en maakt bijwerken kwetsbaarder) en React vervangen door iets kleiners.
 
 ## Toegang en inloggen (zo gewenst door de gebruiker)
 - **Eén gezamenlijke code** voor iedereen. De eigenaar stelt die in met `select public.set_access_code('...');`.

@@ -141,6 +141,8 @@ h1 { font-family: var(--display); font-weight: 600; font-style: italic; font-siz
 /* grid */
 main .wrap { padding-block: 22px 60px }
 .note { background: var(--saffron-soft); border-radius: 10px; padding: 10px 14px; margin-bottom: 18px; font-size: .92rem }
+.note-action { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap }
+.note-action .btn { padding: 6px 14px }
 /* 2 columns on a phone, 3 on an iPad upright, 4 on an iPad sideways or a computer */
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 18px }
 @media (max-width: 560px) {

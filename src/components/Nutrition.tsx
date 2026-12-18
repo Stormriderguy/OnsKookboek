@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { NEVO_SOURCE, nl, nutriScore, scaled, totals, type NevoFood, type NutritionItem, type Totals } from "../../api/_lib/nutrition";
-import { foodsFor, loadNutrition, saveNutrition, searchNevo, type Nutrition as Data } from "../nutrition";
+import { foodsFor, keepNutrition, knownNutrition, loadNutrition, saveNutrition, searchNevo, type Nutrition as Data } from "../nutrition";
 import type { Recipe } from "../types";
 
 type Props = {
@@ -14,17 +14,20 @@ const LETTERS = ["A", "B", "C", "D", "E"] as const;
 
 /** "Voedingswaarde": per person and for the whole recipe, with a Nutri-Score as an indication. */
 export function Nutrition({ recipe: r, base, servings }: Props) {
-  const [data, setData] = useState<Data | null>(null);
-  const [state, setState] = useState<"busy" | "ok" | "error">("busy");
+  // A recipe that was opened before shows what was worked out then, and checks for changes in the background.
+  const [data, setData] = useState<Data | null>(() => knownNutrition(r));
+  const [state, setState] = useState<"busy" | "ok" | "error">(data ? "ok" : "busy");
   const [editing, setEditing] = useState(false);
   const ingredientsKey = JSON.stringify(r.ingredients ?? []);
 
   useEffect(() => {
     let active = true;
-    setState("busy");
+    const known = knownNutrition(r);
+    setData(known);
+    setState(known ? "ok" : "busy");
     loadNutrition(r)
       .then((d) => active && (setData(d), setState("ok")))
-      .catch(() => active && setState("error"));
+      .catch(() => active && !known && setState("error"));
     return () => {
       active = false;
     };
@@ -47,7 +50,9 @@ export function Nutrition({ recipe: r, base, servings }: Props) {
           data={data}
           onChange={async (items) => {
             await saveNutrition(r.id, items);
-            setData({ items, foods: await foodsFor(items) });
+            const next = { items, foods: await foodsFor(items) };
+            keepNutrition(r, next);
+            setData(next);
           }}
         />
       )}

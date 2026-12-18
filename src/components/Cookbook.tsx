@@ -1,21 +1,57 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BUCKET, photoUrl, supabase } from "../supabase";
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { readSnapshot, writeSnapshot } from "../cache";
+import { NEW_VERSION_EVENT } from "../offline";
+import { BUCKET, supabase } from "../supabase";
 import type { Recipe, SortKey } from "../types";
 import { FilterMenu, type Author } from "./FilterMenu";
 import { ClockIcon, HeartIcon, SearchIcon } from "./Icons";
+import { Photo } from "./Photo";
 import { RecipeDetail } from "./RecipeDetail";
 import { RecipeEditor } from "./RecipeEditor";
 import { ThemeButton } from "./ThemeButton";
 
-type Props = { uid: string; myName: string };
+type Props = {
+  uid: string;
+  myName: string;
+  /** The login is confirmed: fetch from the network and keep up to date. Until then only what the device remembers is shown. */
+  live: boolean;
+};
 
-export function Cookbook({ uid, myName }: Props) {
+/** The cards that are in view when the app opens load their photo at once; the rest when they scroll into view. */
+const EAGER_CARDS = 6;
+
+/**
+ * Fresh rows from the database, reusing the objects we already have for recipes that didn't change.
+ * Returns `prev` itself when nothing changed at all, so nothing is drawn again.
+ */
+function mergeRows(prev: Recipe[], next: Recipe[]): Recipe[] {
+  const have = new Map(prev.map((r) => [r.id, r]));
+  let same = prev.length === next.length;
+  const rows = next.map((n) => {
+    const p = have.get(n.id);
+    if (p && JSON.stringify(p) === JSON.stringify(n)) return p;
+    same = false;
+    return n;
+  });
+  return same ? prev : rows;
+}
+
+export function Cookbook({ uid, myName, live }: Props) {
   const db = supabase!;
-  const [recipes, setRecipes] = useState<Recipe[]>([]);
-  const [loaded, setLoaded] = useState(false);
+  // What this device remembers from last time: on screen at once, refreshed from the network right after.
+  const [remembered] = useState(() => {
+    const s = readSnapshot();
+    return s?.uid === uid ? s : null;
+  });
+  const [recipes, setRecipes] = useState<Recipe[]>(remembered?.recipes ?? []);
+  const [loaded, setLoaded] = useState(!!remembered?.recipes);
   const [loadError, setLoadError] = useState("");
-  const [favs, setFavs] = useState<Set<string>>(new Set());
-  const [names, setNames] = useState<Record<string, string>>({});
+  const [favs, setFavs] = useState<Set<string>>(() => new Set(remembered?.favs ?? []));
+  const [names, setNames] = useState<Record<string, string>>(remembered?.names ?? {});
+  /** True once the network has answered: only then is the remembered copy replaced. */
+  const fresh = useRef({ recipes: false, favs: false, names: false });
+  const [newVersion, setNewVersion] = useState(false);
+  const [offline, setOffline] = useState(() => navigator.onLine === false);
 
   const [q, setQ] = useState("");
   const [meal, setMeal] = useState<string | null>(null);
@@ -49,18 +85,23 @@ export function Cookbook({ uid, myName }: Props) {
 
   const loadNames = useCallback(async () => {
     const { data } = await db.from("profiles").select("id, display_name");
-    if (data) setNames(Object.fromEntries(data.map((p) => [p.id, p.display_name])));
+    if (data) {
+      fresh.current.names = true;
+      setNames(Object.fromEntries(data.map((p) => [p.id, p.display_name])));
+    }
   }, [db]);
 
   // Recipes, kept live with Realtime. Reload when the tab comes back, since phones drop the connection.
   useEffect(() => {
+    if (!live) return;
     let active = true;
     const load = async () => {
       const { data, error } = await db.from("recipes").select("*");
       if (!active) return;
-      if (error) setLoadError("De recepten konden niet worden geladen. Controleer je internetverbinding.");
+      if (error) setLoadError("De recepten konden niet worden bijgewerkt. Controleer je internetverbinding.");
       else {
-        setRecipes(data as Recipe[]);
+        fresh.current.recipes = true;
+        setRecipes((prev) => mergeRows(prev, data as Recipe[]));
         setLoadError("");
       }
       setLoaded(true);
@@ -70,8 +111,10 @@ export function Cookbook({ uid, myName }: Props) {
       .on("postgres_changes", { event: "*", schema: "public", table: "recipes" }, (p) => {
         if (p.eventType === "DELETE") {
           const id = (p.old as { id?: string }).id;
+          fresh.current.recipes = true;
           setRecipes((rs) => rs.filter((r) => r.id !== id));
         } else {
+          fresh.current.recipes = true;
           upsertLocal(p.new as Recipe);
         }
       })
@@ -88,20 +131,54 @@ export function Cookbook({ uid, myName }: Props) {
       document.removeEventListener("visibilitychange", onVisible);
       db.removeChannel(channel);
     };
-  }, [db, upsertLocal]);
+  }, [db, live, upsertLocal]);
 
   useEffect(() => {
+    if (!live) return;
     loadNames();
     db.from("favorites")
       .select("recipe_id")
       .then(({ data }) => {
-        if (data) setFavs(new Set(data.map((f) => f.recipe_id as string)));
+        if (data) {
+          fresh.current.favs = true;
+          setFavs(new Set(data.map((f) => f.recipe_id as string)));
+        }
       });
-  }, [db, loadNames]);
+  }, [db, live, loadNames]);
 
+  // Remember the latest state on this device, for the next time the app opens.
+  useEffect(() => {
+    if (fresh.current.recipes) writeSnapshot({ recipes });
+  }, [recipes]);
+  useEffect(() => {
+    if (fresh.current.favs) writeSnapshot({ favs: [...favs] });
+  }, [favs]);
+  useEffect(() => {
+    if (fresh.current.names) writeSnapshot({ names });
+  }, [names]);
+
+  // A newer version of the app was fetched in the background (src/offline.ts): offer to switch to it.
+  useEffect(() => {
+    const on = () => setNewVersion(true);
+    window.addEventListener(NEW_VERSION_EVENT, on);
+    return () => window.removeEventListener(NEW_VERSION_EVENT, on);
+  }, []);
+
+  useEffect(() => {
+    const update = () => setOffline(navigator.onLine === false);
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    return () => {
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
+    };
+  }, []);
+
+  const favsNow = useRef(favs);
+  favsNow.current = favs;
   const toggleFav = useCallback(
     async (id: string) => {
-      const wasFav = favs.has(id);
+      const wasFav = favsNow.current.has(id);
       const flip = (on: boolean) =>
         setFavs((s) => {
           const n = new Set(s);
@@ -109,6 +186,7 @@ export function Cookbook({ uid, myName }: Props) {
           else n.delete(id);
           return n;
         });
+      fresh.current.favs = true;
       flip(!wasFav);
       const { error } = wasFav
         ? await db.from("favorites").delete().eq("user_id", uid).eq("recipe_id", id)
@@ -118,8 +196,9 @@ export function Cookbook({ uid, myName }: Props) {
         toast("Favoriet opslaan is niet gelukt.");
       }
     },
-    [db, favs, toast, uid],
+    [db, toast, uid],
   );
+  const openRecipe = useCallback((id: string) => setOpenId(id), []);
 
   const deleteRecipe = useCallback(
     async (r: Recipe) => {
@@ -129,6 +208,7 @@ export function Cookbook({ uid, myName }: Props) {
         return;
       }
       if (r.photos?.length) await db.storage.from(BUCKET).remove(r.photos);
+      fresh.current.recipes = true;
       setRecipes((rs) => rs.filter((x) => x.id !== r.id));
       setOpenId(null);
       toast("Recept verwijderd");
@@ -151,8 +231,21 @@ export function Cookbook({ uid, myName }: Props) {
     return [...map].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, "nl"));
   }, [recipes, authorName]);
 
+  // Everything the search looks through, per recipe, made once instead of at every keystroke.
+  const searchText = useMemo(
+    () =>
+      new Map(
+        recipes.map((r) => [
+          r.id,
+          [r.title, r.description ?? "", r.notes ?? "", ...(r.ingredients ?? []).map((i) => i.name)].join(" ").toLowerCase(),
+        ]),
+      ),
+    [recipes],
+  );
+  // Typing stays smooth: the list follows the search box a moment later when the device is busy.
+  const needle = useDeferredValue(q).trim().toLowerCase();
+
   const visible = useMemo(() => {
-    const needle = q.trim().toLowerCase();
     const list = recipes.filter((r) => {
       if (onlyFav && !favs.has(r.id)) return false;
       if (author && r.created_by !== author) return false;
@@ -160,17 +253,14 @@ export function Cookbook({ uid, myName }: Props) {
       for (const t of tastes) if (!(r.tastes ?? []).includes(t)) return false;
       if (kind && !(r.kinds ?? []).includes(kind)) return false;
       if (main && !(r.mains ?? []).includes(main)) return false;
-      if (needle) {
-        const hay = [r.title, r.description ?? "", r.notes ?? "", ...(r.ingredients ?? []).map((i) => i.name)].join(" ").toLowerCase();
-        if (!hay.includes(needle)) return false;
-      }
+      if (needle && !(searchText.get(r.id) ?? "").includes(needle)) return false;
       return true;
     });
     if (sort === "az") list.sort((a, b) => (a.title || "").localeCompare(b.title || "", "nl"));
     else if (sort === "time") list.sort((a, b) => (a.minutes || 9999) - (b.minutes || 9999));
     else list.sort((a, b) => (b.created_at || "").localeCompare(a.created_at || ""));
     return list;
-  }, [recipes, q, meal, tastes, kind, main, onlyFav, author, favs, sort]);
+  }, [recipes, searchText, needle, meal, tastes, kind, main, onlyFav, author, favs, sort]);
 
   const toggleTaste = (t: string) =>
     setTastes((s) => {
@@ -266,7 +356,26 @@ export function Cookbook({ uid, myName }: Props) {
 
       <main>
         <div className="wrap">
-          {loadError && <div className="note" role="status">{loadError}</div>}
+          {newVersion && (
+            <div className="note note-action" role="status">
+              <span>Er is een nieuwe versie van het kookboek.</span>
+              <button className="btn" type="button" onClick={() => window.location.reload()}>
+                Vernieuwen
+              </button>
+            </div>
+          )}
+          {offline ? (
+            <div className="note" role="status">
+              Geen internetverbinding. {loaded ? "Je ziet de recepten zoals ze het laatst waren." : "De recepten verschijnen zodra er weer verbinding is."}
+            </div>
+          ) : (
+            loadError && (
+              <div className="note" role="status">
+                {loadError}
+                {remembered?.recipes ? " Je ziet de recepten zoals ze het laatst waren." : ""}
+              </div>
+            )
+          )}
           {active.length > 0 && (
             <div className="active-filters" aria-label="Actieve filters">
               {active.map((f) => (
@@ -309,14 +418,15 @@ export function Cookbook({ uid, myName }: Props) {
             </div>
           ) : (
             <div className="grid">
-              {visible.map((r) => (
+              {visible.map((r, ix) => (
                 <RecipeCard
                   key={r.id}
                   recipe={r}
                   author={authorName(r)}
                   fav={favs.has(r.id)}
-                  onOpen={() => setOpenId(r.id)}
-                  onFav={() => toggleFav(r.id)}
+                  eager={ix < EAGER_CARDS}
+                  onOpen={openRecipe}
+                  onFav={toggleFav}
                 />
               ))}
             </div>
@@ -345,6 +455,7 @@ export function Cookbook({ uid, myName }: Props) {
           uid={uid}
           onCancel={() => setEditing(null)}
           onSaved={(row, isNew) => {
+            fresh.current.recipes = true;
             upsertLocal(row);
             setEditing(null);
             setOpenId(row.id);
@@ -361,16 +472,34 @@ export function Cookbook({ uid, myName }: Props) {
   );
 }
 
-type CardProps = { recipe: Recipe; author: string; fav: boolean; onOpen: () => void; onFav: () => void };
+type CardProps = {
+  recipe: Recipe;
+  author: string;
+  fav: boolean;
+  /** Among the first cards on the page: load the photo at once. */
+  eager: boolean;
+  onOpen: (id: string) => void;
+  onFav: (id: string) => void;
+};
 
-function RecipeCard({ recipe: r, author, fav, onOpen, onFav }: CardProps) {
-  const [broken, setBroken] = useState(false);
+/** Only drawn again when this recipe (or its heart) changes, not at every keystroke in the search box. */
+const RecipeCard = memo(function RecipeCard({ recipe: r, author, fav, eager, onOpen, onFav }: CardProps) {
+  // The photo that could not be loaded, if any (a newer photo gets a new chance).
+  const [broken, setBroken] = useState<string | null>(null);
   const photo = r.photos?.[0];
   return (
     <article className="card">
       <div className="thumb">
-        {photo && !broken ? (
-          <img src={photoUrl(photo)} alt="" loading="lazy" onError={() => setBroken(true)} />
+        {photo && broken !== photo ? (
+          <Photo
+            key={photo}
+            path={photo}
+            alt=""
+            widths={[320, 640]}
+            sizes="(max-width: 560px) 46vw, 290px"
+            eager={eager}
+            onBroken={() => setBroken(photo)}
+          />
         ) : (
           <div className="ph" aria-hidden="true">{(r.title || "?")[0].toUpperCase()}</div>
         )}
@@ -379,7 +508,7 @@ function RecipeCard({ recipe: r, author, fav, onOpen, onFav }: CardProps) {
           type="button"
           aria-label={fav ? `${r.title} uit favorieten halen` : `${r.title} als favoriet bewaren`}
           aria-pressed={fav}
-          onClick={onFav}
+          onClick={() => onFav(r.id)}
         >
           <HeartIcon filled={fav} />
         </button>
@@ -389,10 +518,10 @@ function RecipeCard({ recipe: r, author, fav, onOpen, onFav }: CardProps) {
         <Meta recipe={r} />
         {author && <p className="card-by">door {author}</p>}
       </div>
-      <button className="card-open" type="button" onClick={onOpen} aria-label={`${r.title} openen`} />
+      <button className="card-open" type="button" onClick={() => onOpen(r.id)} aria-label={`${r.title} openen`} />
     </article>
   );
-}
+});
 
 export function Meta({ recipe: r }: { recipe: Recipe }) {
   return (

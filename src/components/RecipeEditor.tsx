@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { MAX_SCAN_PHOTOS, ScanError, scanWithAI } from "../aiScan";
 import { mergeIngredients, mergeSteps, parsedAsText, type ParsedRecipe } from "../parseRecipe";
-import { BUCKET, photoUrl, supabase } from "../supabase";
+import { BUCKET, supabase } from "../supabase";
 import { KINDS, MAINS, MEALS, TASTES, UNITS, type Recipe, type RecipeInput } from "../types";
 import { cropSmall, shrink } from "../util";
 import { CameraIcon, XIcon } from "./Icons";
+import { Photo } from "./Photo";
 import { Sheet } from "./Sheet";
 
 type IngRow = { key: string; qty: string; unit: string; name: string };
@@ -511,7 +512,7 @@ export function RecipeEditor({ recipe: r, copyOf, uid, onCancel, onSaved }: Prop
           <div className="photos">
             {photos.map((p, ix) => (
               <div key={p} className="pthumb">
-                <img src={photoUrl(p)} alt={`Foto ${ix + 1}`} />
+                <Photo path={p} alt={`Foto ${ix + 1}`} widths={[320]} sizes="96px" eager />
                 <button
                   className="x"
                   type="button"
