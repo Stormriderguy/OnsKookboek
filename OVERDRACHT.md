@@ -3,7 +3,7 @@
 Lees ook `CLAUDE.md` (projectopdracht) en `README.md` (stappen voor de eigenaar).
 
 ## Waar alles staat
-- **Code:** `C:\Users\marcel\Claude\OnsKookboek`, GitHub `Stormriderguy/OnsKookboek` (branch `main`).
+- **Code:** `C:\Users\marcel\OneDrive - Wetec Europe BV\Code\OnsKookboek` (sinds 20 december 2026; de oude map `C:\Users\marcel\Claude\OnsKookboek` is alleen nog een reservekopie), GitHub `Stormriderguy/OnsKookboek` (branch `main`).
 - **Live app:** https://onskookboek.vercel.app. Vercel-team "santifort" (Hobby), project `onskookboek`, preset Vite. Elke push naar `main` zet de app automatisch online.
 - **Supabase:** project `tawzjhnropjocehnkopx`. In Vercel staan `VITE_SUPABASE_URL` en `VITE_SUPABASE_PUBLISHABLE_KEY`; de app accepteert ook `VITE_SUPABASE_ANON_KEY`. Lokaal staan ze in `.env` (genegeerd door Git).
 - **Git-identiteit:** Marcel <m.santifort@live.nl>.
