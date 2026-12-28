@@ -250,7 +250,7 @@ export function RecipeEditor({ recipe: r, copyOf, uid, onCancel, onSaved }: Prop
         return `Er stond geen foto van het gerecht bij, daarom is er een passende foto${by} via ${p.stockPhoto.source} toegevoegd (${kB} kB); haal hem weg als hij niet past. `;
       }
     }
-    return "";
+    return photos.length === 0 && uploading === 0 ? 'Er is nog geen foto van het gerecht; voeg er zelf een toe met "+ Foto toevoegen". ' : "";
   }
 
   async function scanPhotos(files: File[]) {
