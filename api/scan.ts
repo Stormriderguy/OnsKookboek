@@ -122,8 +122,20 @@ type StockPhoto = { type: string; data: string; credit: string; link: string; so
 /** What the reading step found out about the dish, used to find and check a photo. */
 type Dish = { title: string; name_en: string; search_terms: string[]; names_local?: string[]; looks: string };
 
-/** A photo that might show the dish: a small preview for checking, and the bigger picture to keep. */
-type Candidate = { preview: string; full: string; credit: string; link: string; source: string };
+/**
+ * A photo that might show the dish: a small preview for checking, and the bigger picture to keep. The id is only for
+ * photo banks that give the same photo a different address in each search.
+ */
+type Candidate = { id?: string; preview: string; full: string; credit: string; link: string; source: string };
+
+/** For filter: lets every photo through once, and the photos in done not at all. */
+function once(done: Candidate[] = []) {
+  const seen = new Set(done.map((c) => c.id ?? c.full));
+  return (c: Candidate) => {
+    const id = c.id ?? c.full;
+    return !seen.has(id) && !!seen.add(id);
+  };
+}
 
 const UA = { "User-Agent": "OnsKookboek/1.0 (recepten-app)" };
 
@@ -211,9 +223,9 @@ async function pixabay(key: string, term: string, lang: "nl" | "en", ms: number)
     "&image_type=photo&safesearch=true&per_page=15";
   const res = await fetch(url, { headers: UA, signal: AbortSignal.timeout(ms) });
   if (!res.ok) throw new Error(`Pixabay gaf ${res.status}`);
-  const found = (await res.json()) as { hits?: { pageURL: string; tags?: string; user: string; webformatURL: string; largeImageURL: string }[] };
+  const found = (await res.json()) as { hits?: { id: number; pageURL: string; tags?: string; user: string; webformatURL: string; largeImageURL: string }[] };
   const photos = namedFirst(term, found.hits ?? [], (h) => h.tags).map((h) => ({
-    preview: h.webformatURL, full: h.largeImageURL, credit: h.user, link: h.pageURL, source: "Pixabay",
+    id: `pixabay ${h.id}`, preview: h.webformatURL, full: h.largeImageURL, credit: h.user, link: h.pageURL, source: "Pixabay",
   }));
   pixabayCache.set(id, { at: Date.now(), photos });
   return photos;
@@ -302,11 +314,11 @@ async function stockPhoto(client: Anthropic, dish: Dish): Promise<StockPhoto | n
     }
   }
   const fromOpenverse = lists.flat().length;
-  const fromPixabay = inTurn((await pixabayFound).lists);
+  // The Dutch and the English search often find the same photo, each with its own address. Counted twice, eight places held four photos.
+  const fromPixabay = inTurn((await pixabayFound).lists).filter(once());
   const fromPexels = inTurn((await reserves).lists);
   const found = [...fromPixabay.slice(0, 8), ...inTurn(lists), ...fromPexels];
-  const seen = new Set<string>();
-  const unique = found.filter((c) => !seen.has(c.full) && seen.add(c.full)).slice(0, fromPixabay.length ? 16 : 12);
+  const unique = found.filter(once()).slice(0, fromPixabay.length ? 16 : 12);
   console.log(
     `Foto zoeken: ${fromPixabay.length} van Pixabay (${pixKey ? `${dutch} | ${english}` : "geen sleutel"}), ` +
       `${fromOpenverse} van Openverse, ${fromPexels.length} van Pexels (${terms.join(" | ")})`,
@@ -325,8 +337,8 @@ async function stockPhoto(client: Anthropic, dish: Dish): Promise<StockPhoto | n
     };
     const more = (await Promise.all([settle(fresh.map((t) => openverse(t, 5_000, 12))).then((r) => r.lists), fromCommons()])).map(inTurn);
     // Not the photos Claude already turned down.
-    const done = new Set(unique.map((c) => c.full));
-    const extra = more.flatMap((list) => list.filter((c) => !done.has(c.full) && done.add(c.full)).slice(0, 8));
+    const isNew = once(unique);
+    const extra = more.flatMap((list) => list.filter(isNew).slice(0, 8));
     console.log(`Foto zoeken, tweede ronde: ${more[0].length} van Openverse, ${more[1].length} van Wikimedia Commons (${local.join(" | ")})`);
     pick = await choosePhoto(client, dish, extra, left);
   }
@@ -436,9 +448,10 @@ async function choosePhoto(
   const best = good.filter((j) => j.score === Math.max(...good.map((g) => g.score)));
   const chosen = (best.find((j) => j.photo === choice) ?? best[0])?.photo ?? 0;
   const pick = shown[chosen - 1];
+  // Best photos first: the log cuts off long lines.
   console.log(
     `Fotocheck "${dish.name_en}" (${dish.looks}), keuze ${chosen}${choice !== chosen ? ` (Claude noemde ${choice})` : ""}:\n` +
-      judged.map((j) => `${j.photo}. ${j.shows} (vult het beeld: ${j.fills ? "ja" : "nee"}, score: ${j.score}) ${shown[j.photo - 1]?.c.link ?? ""}`).join("\n"),
+      [...judged].sort((a, b) => b.score - a.score).map((j) => `${j.photo}. ${j.shows} (vult het beeld: ${j.fills ? "ja" : "nee"}, score: ${j.score}) ${shown[j.photo - 1]?.c.link ?? ""}`).join("\n"),
   );
   return pick ?? null;
 }
