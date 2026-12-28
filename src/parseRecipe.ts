@@ -8,6 +8,8 @@ export type ParsedRecipe = {
   minutes: number | null;
   ingredients: Ingredient[];
   steps: string[];
+  /** Instructions Claude made up because the photos had none; empty when there were. */
+  suggestedSteps: string[];
   /** Categories the model suggests, only words from the app's own lists. */
   meals: string[];
   tastes: string[];
@@ -127,6 +129,10 @@ function stockPhotoOf(v: unknown): ParsedRecipe["stockPhoto"] {
   return { type: o.type, data: o.data, credit: str(o.credit), link, source };
 }
 
+/** The steps without numbers in front ("1.", "Stap 2:") and without empty ones. */
+const stepsOf = (v: unknown) =>
+  (Array.isArray(v) ? v : []).map((s) => str(s).replace(/^(stap\s*)?\d{1,2}\s*[.):]\s*/i, "")).filter((s) => s.length > 2);
+
 /** Cleans up what the scanner's AI model returned, so it fits the form's fields and units. */
 export function normalizeParsed(raw: unknown): ParsedRecipe {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
@@ -153,9 +159,7 @@ export function normalizeParsed(raw: unknown): ParsedRecipe {
     })
     .filter((i) => i.name || i.qty);
 
-  const steps = (Array.isArray(r.steps) ? r.steps : [])
-    .map((s) => str(s).replace(/^(stap\s*)?\d{1,2}\s*[.):]\s*/i, ""))
-    .filter((s) => s.length > 2);
+  const steps = stepsOf(r.steps);
 
   return {
     title,
@@ -170,6 +174,7 @@ export function normalizeParsed(raw: unknown): ParsedRecipe {
     minutes: int(r.minutes, 1440),
     ingredients,
     steps,
+    suggestedSteps: steps.length ? [] : stepsOf(r.suggested_steps),
   };
 }
 

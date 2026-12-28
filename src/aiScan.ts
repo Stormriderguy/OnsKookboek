@@ -59,12 +59,13 @@ async function inspectPhotos(files: File[], token: string): Promise<{ turns: num
  * and returns the recipe, read as a whole. Photos that are on their side or crooked are first turned upright.
  * Also returns the pages as they were read (upright), so a picture of the dish can be cut out of them.
  * wantStock: also look for a photo of the dish (the recipe has none yet).
+ * wantSteps: also suggest instructions if the photos have none (and neither does the recipe yet).
  * handwritingUnsure: there was, or may have been, handwriting that Opus did not write out first.
  */
 export async function scanWithAI(
   files: File[],
   onStatus: (label: string) => void,
-  { wantStock = false }: { wantStock?: boolean } = {},
+  { wantStock = false, wantSteps = false }: { wantStock?: boolean; wantSteps?: boolean } = {},
 ): Promise<{ recipe: ParsedRecipe; pages: Blob[]; handwritingUnsure: boolean }> {
   const session = (await supabase?.auth.getSession())?.data.session;
   if (!session) throw new ScanError("weg");
@@ -91,7 +92,7 @@ export async function scanWithAI(
     res = await fetch("/api/scan", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
-      body: JSON.stringify({ images, wantStock, handwritten }),
+      body: JSON.stringify({ images, wantStock, wantSteps, handwritten }),
       signal: AbortSignal.timeout(150_000),
     });
   } catch {

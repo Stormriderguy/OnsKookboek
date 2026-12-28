@@ -96,7 +96,7 @@ Regels:
   - kinds (soort gerecht): ${KINDS.join(", ")}. Meestal 1.
   - mains (hoofdingrediënt): ${MAINS.join(", ")}. Kies Vlees, Kip, Vis of Schaaldieren als dat het hoofdbestanddeel is. Kies Vegetarisch als er geen vlees, kip, vis of schaaldieren in zit, en daarnaast Veganistisch als er ook geen ei, zuivel, honing of andere dierlijke producten in zitten. Kies Ei alleen als ei het hoofdbestanddeel is (zoals een omelet).
 - dish_photo: staat er op een foto een afbeelding van het klaargemaakte gerecht (het eten zelf, bijvoorbeeld de foto naast de tekst in een kookboek, of een foto van het bord)? Geef dan photo = het nummer van die foto (1 voor de eerste) en de randen van alleen die afbeelding van het eten, in hele pixels van die foto: left en right gemeten vanaf de linkerrand, top en bottom vanaf de bovenrand. Neem geen tekst, kantlijn of tafel mee als dat kan. Kies bij meer afbeeldingen de grootste. Is er geen afbeelding van het gerecht, of is het eten maar half of als smal randje te zien (bijvoorbeeld de rand van de volgende pagina), geef dan photo 0 en alle randen 0.
-- dish: zoek uit welk gerecht dit eigenlijk is, aan de hand van de naam, de ingrediënten en de bereiding. Bedenk ook onder welke namen hetzelfde of een vergelijkbaar gerecht in andere landen bekend is: veel gerechten hebben in Engeland, Australië, Amerika, Duitsland of Frankrijk een eigen, bekende naam, en een regionale of oudere naam in het eigen land. name_en: de naam waaronder Engelstaligen dit gerecht kennen (de echte, gangbare naam als die er is, niet een vertaling of omschrijving). search_terms: 4 korte zoektermen van 2 of hooguit 3 woorden om een foto van precies dit gerecht te vinden in een fotobank, de meest precieze eerst: eerst de bekende namen van het gerecht in andere landen (in die taal, bijvoorbeeld Engels of Duits), daarna een korte Engelse omschrijving van het eten zoals "potato gratin". Bepaalt een hoofdingrediënt hoe het gerecht eruitziet, gebruik dan in name_en, search_terms en looks de naam van die variant: tapenade van vooral zongedroogde tomaten is "sun-dried tomato tapenade" en rood, dus zoek niet op "black olive dip". Fotobanken vinden niets bij lange zoektermen. Geen merknamen. looks: in één Engelse zin hoe het klaargemaakte gerecht eruitziet (vorm, kleur, hoe het wordt opgediend).`;
+- dish: zoek uit welk gerecht dit eigenlijk is, aan de hand van de naam, de ingrediënten en de bereiding. Bedenk ook onder welke namen hetzelfde of een vergelijkbaar gerecht in andere landen bekend is: veel gerechten hebben in Engeland, Australië, Amerika, Duitsland of Frankrijk een eigen, bekende naam, en een regionale of oudere naam in het eigen land. name_en: de naam waaronder Engelstaligen dit gerecht kennen (de echte, gangbare naam als die er is, niet een vertaling of omschrijving). search_terms: 4 korte zoektermen van 2 of hooguit 3 woorden om een foto van precies dit gerecht te vinden in een fotobank, de meest precieze eerst: eerst de bekende namen van het gerecht in andere landen (in die taal, bijvoorbeeld Engels of Duits), daarna een korte Engelse omschrijving van het eten zoals "potato gratin". Fotobanken vinden niets bij lange zoektermen. Geen merknamen. looks: in één Engelse zin hoe het klaargemaakte gerecht eruitziet (vorm, kleur, hoe het wordt opgediend), met de kleur die bij deze ingrediënten hoort: tapenade van vooral zongedroogde tomaten is rood, niet zwart.`;
 
 const MORE_PAGES = `Er zijn meerdere foto's. Samen vormen ze één recept, bijvoorbeeld pagina 1 en 2, of een foto van de ingrediënten en een van de bereiding. Geef één recept terug:
 - Neem elk ingrediënt maar één keer op, ook als het op meer foto's te zien is.
@@ -185,8 +185,9 @@ async function stockPhoto(client: Anthropic, dish: Dish): Promise<StockPhoto | n
   // Photo banks find little with long search terms ("no-bake chocolate fridge cake": nothing, "biscuit cake": a lot),
   // so every pair of words next to each other is tried too ("chocolate biscuit", "biscuit cake", …), after the
   // full terms. Pairs with only general words would give random photos.
+  // The common name goes first: it finds the most ("tapenade": 20, "tomato tapenade": 1), and Openverse allows few searches a day.
   const general = ["dish", "dishes", "food", "meal", "recipe", "plate", "bowl", "homemade", "slice", "slices", "cake", "dutch", "no-bake", "with"];
-  const full = [...dish.search_terms, dish.name_en]
+  const full = [dish.name_en, ...dish.search_terms]
     .map((t) => t.toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 80))
     .filter(Boolean);
   const pairs = full.flatMap((t) => {
@@ -430,6 +431,47 @@ async function readRecipe(client: Anthropic, images: { type: ImageType; data: st
   return Object.assign(response, { handwritingUnsure: images.some((_, i) => handwritten[i] && !texts[i]) });
 }
 
+type Read = { title?: string; servings?: number; ingredients?: { qty: string; unit: string; name: string }[]; steps?: string[]; dish?: Omit<Dish, "title">; dish_photo?: DishPhoto };
+
+/**
+ * A recipe without instructions (often a handwritten note with only the ingredients): Claude suggests how to make it.
+ * Kept apart from the steps that were read, so the app can say that these were not on the photo. Empty if it can't tell.
+ */
+async function suggestSteps(client: Anthropic, r: Read): Promise<string[]> {
+  const lines = (r.ingredients ?? []).map((i) => `- ${[i.qty, i.unit, i.name].filter(Boolean).join(" ")}`);
+  if (!r.title || lines.length < 2) return [];
+  const response = await logged("bereiding voorstellen", client.messages.create(
+    {
+      model: READ_MODEL,
+      max_tokens: 4000,
+      output_config: {
+        effort: "low",
+        format: {
+          type: "json_schema",
+          schema: { type: "object", properties: { steps: { type: "array", items: { type: "string" } } }, required: ["steps"], additionalProperties: false },
+        },
+      },
+      messages: [
+        {
+          role: "user",
+          content:
+            `Van dit recept is alleen de ingrediëntenlijst bewaard. Schrijf er een bereiding bij, zoals dit gerecht gewoonlijk wordt gemaakt.\n\n` +
+            `Gerecht: ${r.title}${r.dish?.name_en ? ` (in het Engels: ${r.dish.name_en})` : ""}\n` +
+            (r.servings ? `Aantal personen: ${r.servings}\n` : "") +
+            `Ingrediënten:\n${lines.join("\n")}\n\n` +
+            "Geef steps: 2 tot 8 korte stappen in het Nederlands, in de gebiedende wijs en zonder nummers. " +
+            "Gebruik alle ingrediënten uit de lijst en voeg er geen toe, behalve water. Noem een oventemperatuur of tijd waar de kok die nodig heeft, en laat vlees, kip, vis en ei goed gaar worden. " +
+            "Kun je uit de naam en de ingrediënten niet opmaken wat er gemaakt wordt, geef dan een lege lijst.",
+        },
+      ],
+    },
+    { signal: AbortSignal.timeout(25_000) },
+  ));
+  const text = response.content.find((b) => b.type === "text")?.text;
+  if (response.stop_reason !== "end_turn" || !text) throw new Error(`Geen bruikbaar antwoord (stop_reason ${response.stop_reason})`);
+  return (JSON.parse(text) as { steps: string[] }).steps;
+}
+
 type DishPhoto = { photo: number; left: number; top: number; right: number; bottom: number };
 
 /**
@@ -462,18 +504,20 @@ export async function POST(request: Request): Promise<Response> {
   const token = /^Bearer\s+(\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
   if (!token) return json(401, { error: "niet_ingelogd" });
 
-  // Body: { images: [{ type: "image/jpeg", data: "<base64>" }, ...], wantStock?, orient?, handwritten? }:
+  // Body: { images: [{ type: "image/jpeg", data: "<base64>" }, ...], wantStock?, wantSteps?, orient?, handwritten? }:
   // één of meer pagina's van hetzelfde recept. orient = eerst alleen kijken hoe ze rechtop moeten en of ze
-  // handgeschreven zijn; wantStock = het recept heeft nog geen foto; handwritten = per foto, uit die eerste stap.
+  // handgeschreven zijn; wantStock = het recept heeft nog geen foto; wantSteps = het recept heeft nog geen bereiding; handwritten = per foto, uit die eerste stap.
   const body = await request.text();
   if (body.length > MAX_BYTES) return json(413, { error: "te_groot" });
   let images: { type: ImageType; data: string }[];
   let wantStock = false;
+  let wantSteps = false;
   let orient = false;
   let handwritten: boolean[] = [];
   try {
-    const parsed = JSON.parse(body) as { images?: unknown; wantStock?: unknown; orient?: unknown; handwritten?: unknown };
+    const parsed = JSON.parse(body) as { images?: unknown; wantStock?: unknown; wantSteps?: unknown; orient?: unknown; handwritten?: unknown };
     wantStock = parsed.wantStock === true;
+    wantSteps = parsed.wantSteps === true;
     orient = parsed.orient === true;
     handwritten = Array.isArray(parsed.handwritten) ? parsed.handwritten.map((h) => h === true) : [];
     const raw = parsed.images;
@@ -529,18 +573,26 @@ export async function POST(request: Request): Promise<Response> {
       await refund();
       return json(422, { error: "onleesbaar" });
     }
-    const recipe = JSON.parse(text) as { title?: string; dish?: Omit<Dish, "title">; dish_photo?: DishPhoto };
+    const recipe = JSON.parse(text) as Read;
     if (recipe.dish_photo) recipe.dish_photo = await inPercent(recipe.dish_photo, images);
     // Only look on the internet when the scanned photos show no picture of the dish.
     const dishOnScan = (recipe.dish_photo?.photo ?? 0) >= 1;
-    let stock: StockPhoto | null = null;
-    if (wantStock && !dishOnScan && recipe.dish) {
-      stock = await stockPhoto(client, { ...recipe.dish, title: recipe.title ?? "" }).catch((e) => {
-        console.error("Foto zoeken mislukt:", e);
-        return null;
-      });
-    }
-    return json(200, { ...recipe, stock_photo: stock, handwriting_unsure: response.handwritingUnsure });
+    // Both are extras: if one fails, the recipe that was read still goes back.
+    const [stock, suggested] = await Promise.all([
+      wantStock && !dishOnScan && recipe.dish
+        ? stockPhoto(client, { ...recipe.dish, title: recipe.title ?? "" }).catch((e) => {
+            console.error("Foto zoeken mislukt:", e);
+            return null;
+          })
+        : null,
+      wantSteps && !recipe.steps?.length
+        ? suggestSteps(client, recipe).catch((e) => {
+            console.error("Bereiding voorstellen mislukt:", e);
+            return [];
+          })
+        : [],
+    ]);
+    return json(200, { ...recipe, stock_photo: stock, suggested_steps: suggested, handwriting_unsure: response.handwritingUnsure });
   } catch (error) {
     await refund();
     if (error instanceof Anthropic.APIError) {
