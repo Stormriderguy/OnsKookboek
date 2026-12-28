@@ -12,7 +12,7 @@ const READ_MODEL = process.env.SCAN_READ_MODEL?.trim() || MODEL;
 const TRANSCRIBE_MODEL = process.env.SCAN_HANDWRITING_MODEL?.trim() || "claude-opus-5-5";
 const MAX_BYTES = 4.4 * 1024 * 1024; // Vercel accepteert tot 4,5 MB
 const MAX_PHOTOS = 4;
-const MAX_STOCK = 5; // passende foto's om uit te kiezen
+const MAX_STOCK = 6; // passende foto's om uit te kiezen
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"] as const;
 type ImageType = (typeof IMAGE_TYPES)[number];
 
@@ -60,8 +60,9 @@ const SCHEMA = {
         names_local: { type: "array", items: { type: "string" } },
         looks: { type: "string" },
         striking: { type: "string" },
+        striking_terms: { type: "array", items: { type: "string" } },
       },
-      required: ["name_en", "search_terms", "names_local", "looks", "striking"],
+      required: ["name_en", "search_terms", "names_local", "looks", "striking", "striking_terms"],
       additionalProperties: false,
     },
     dish_photo: {
@@ -101,7 +102,7 @@ Regels:
   - kinds (soort gerecht): ${KINDS.join(", ")}. Meestal 1.
   - mains (hoofdingrediënt): ${MAINS.join(", ")}. Kies Vlees, Kip, Vis of Schaaldieren als dat het hoofdbestanddeel is. Kies Vegetarisch als er geen vlees, kip, vis of schaaldieren in zit, en daarnaast Veganistisch als er ook geen ei, zuivel, honing of andere dierlijke producten in zitten. Kies Ei alleen als ei het hoofdbestanddeel is (zoals een omelet).
 - dish_photo: staat er op een foto een afbeelding van het klaargemaakte gerecht (het eten zelf, bijvoorbeeld de foto naast de tekst in een kookboek, of een foto van het bord)? Geef dan photo = het nummer van die foto (1 voor de eerste) en de randen van alleen die afbeelding van het eten, in hele pixels van die foto: left en right gemeten vanaf de linkerrand, top en bottom vanaf de bovenrand. Neem geen tekst, kantlijn of tafel mee als dat kan. Kies bij meer afbeeldingen de grootste. Is er geen afbeelding van het gerecht, of is het eten maar half of als smal randje te zien (bijvoorbeeld de rand van de volgende pagina), geef dan photo 0 en alle randen 0.
-- dish: zoek uit welk gerecht dit eigenlijk is, aan de hand van de naam, de ingrediënten en de bereiding. Bedenk ook onder welke namen hetzelfde of een vergelijkbaar gerecht in andere landen bekend is: veel gerechten hebben in Engeland, Australië, Amerika, Duitsland of Frankrijk een eigen, bekende naam, en een regionale of oudere naam in het eigen land. name_en: de naam waaronder Engelstaligen dit gerecht kennen (de echte, gangbare naam als die er is, niet een vertaling of omschrijving). search_terms: 4 korte zoektermen van 2 of hooguit 3 woorden om een foto van precies dit gerecht te vinden in een fotobank, de meest precieze eerst: eerst de bekende namen van het gerecht in andere landen (in die taal, bijvoorbeeld Engels of Duits), daarna een korte Engelse omschrijving van het eten zoals "potato gratin". Fotobanken vinden niets bij lange zoektermen. Geen merknamen. names_local: de gewone naam van ditzelfde gerecht in het Duits, Nederlands en Frans, in die volgorde, elk 1 of 2 woorden, zoals mensen het bij hun eigen foto zetten: bij kruidenboter "Kräuterbutter", "kruidenboter" en "beurre persillé". Is het een eigen variant, neem dan de naam van het gewone gerecht: bij een salade met gerookte kip en mango "Hähnchensalat", "kipsalade" en "salade de poulet". looks: in één Engelse zin hoe het klaargemaakte gerecht eruitziet (vorm, kleur, hoe het wordt opgediend), met de kleur die bij deze ingrediënten hoort: tapenade van vooral zongedroogde tomaten is rood, niet zwart. striking: het ene ingrediënt, in 1 of 2 Engelse woorden, dat je bij dit gerecht meteen ziet en dat je op een foto zou missen: bij een salade met gerookte kip en mango "mango". Neem alleen iets dat dit gerecht anders maakt dan het gewone gerecht; anders leeg, zoals bij kruidenboter of goulashsoep. Is striking ingevuld, noem het dan ook in de eerste zoekterm van search_terms, samen met het soort gerecht: "mango chicken salad".`;
+- dish: zoek uit welk gerecht dit eigenlijk is, aan de hand van de naam, de ingrediënten en de bereiding. Bedenk ook onder welke namen hetzelfde of een vergelijkbaar gerecht in andere landen bekend is: veel gerechten hebben in Engeland, Australië, Amerika, Duitsland of Frankrijk een eigen, bekende naam, en een regionale of oudere naam in het eigen land. name_en: de naam waaronder Engelstaligen dit gerecht kennen (de echte, gangbare naam als die er is, niet een vertaling of omschrijving). search_terms: 4 korte zoektermen van 2 of hooguit 3 woorden om een foto van precies dit gerecht te vinden in een fotobank, de meest precieze eerst: eerst de bekende namen van het gerecht in andere landen (in die taal, bijvoorbeeld Engels of Duits), daarna een korte Engelse omschrijving van het eten zoals "potato gratin". Fotobanken vinden niets bij lange zoektermen. Geen merknamen. names_local: de gewone naam van ditzelfde gerecht in het Duits, Nederlands en Frans, in die volgorde, elk 1 of 2 woorden, zoals mensen het bij hun eigen foto zetten: bij kruidenboter "Kräuterbutter", "kruidenboter" en "beurre persillé". Is het een eigen variant, neem dan de naam van het gewone gerecht: bij een salade met gerookte kip en mango "Hähnchensalat", "kipsalade" en "salade de poulet". looks: in één Engelse zin hoe het klaargemaakte gerecht eruitziet (vorm, kleur, hoe het wordt opgediend), met de kleur die bij deze ingrediënten hoort: tapenade van vooral zongedroogde tomaten is rood, niet zwart. striking: het ene ingrediënt, in 1 of 2 Engelse woorden, dat je bij dit gerecht meteen ziet en dat je op een foto zou missen: bij een salade met gerookte kip en mango "mango". Neem alleen iets dat dit gerecht anders maakt dan het gewone gerecht; anders leeg, zoals bij kruidenboter of goulashsoep. striking_terms: is striking ingevuld, dan het soort gerecht met alleen dat ingrediënt erbij, zo kort mogelijk, eerst in het Engels en dan in het Nederlands: "mango salad" en "mangosalade". Anders een lege lijst.`;
 
 const MORE_PAGES = `Er zijn meerdere foto's. Samen vormen ze één recept, bijvoorbeeld pagina 1 en 2, of een foto van de ingrediënten en een van de bereiding. Geef één recept terug:
 - Neem elk ingrediënt maar één keer op, ook als het op meer foto's te zien is.
@@ -125,7 +126,7 @@ function rpc(name: string, token: string) {
 type StockPhoto = { type: string; data: string; credit: string; link: string; source: string; shows: string };
 
 /** What the reading step found out about the dish, used to find and check a photo. */
-type Dish = { title: string; name_en: string; search_terms: string[]; names_local?: string[]; looks: string; striking?: string };
+type Dish = { title: string; name_en: string; search_terms: string[]; names_local?: string[]; looks: string; striking?: string; striking_terms?: string[] };
 
 /**
  * A photo that might show the dish: a small preview for checking, and the bigger picture to keep. The id is only for
@@ -338,7 +339,9 @@ async function stockPhotos(client: Anthropic, dish: Dish, count: number, earlier
   const general = ["dish", "dishes", "food", "meal", "recipe", "plate", "bowl", "homemade", "slice", "slices", "cake", "dutch", "no-bake", "with"];
   const clean = (list: string[]) =>
     list.map((t) => t.toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 80)).filter(Boolean);
-  const full = clean([dish.name_en, ...dish.search_terms]);
+  // With its striking ingredient too: "chicken salad" gives no mango, and "mango chicken salad" mostly chicken.
+  const special = dish.striking ? clean(dish.striking_terms ?? []).slice(0, 2) : [];
+  const full = clean([dish.name_en, ...special.slice(0, 1), ...dish.search_terms]);
   const pairs = full.flatMap((t) => {
     const w = t.split(" ");
     return w.slice(0, -1).map((_, i) => `${w[i]} ${w[i + 1]}`);
@@ -363,17 +366,8 @@ async function stockPhotos(client: Anthropic, dish: Dish, count: number, earlier
   const pixKey = process.env.PIXABAY_API_KEY;
   const dutch = clean([dish.names_local?.[1] ?? "", dish.title])[0];
   const english = clean([dish.name_en])[0];
-  // With its striking ingredient too: "chicken salad" gives no mango.
-  const special = dish.striking ? clean(dish.search_terms).find((t) => t.includes(dish.striking!.toLowerCase())) : undefined;
-  const pixabayFound = settle(
-    pixKey
-      ? [
-          ...(special && special !== english ? [pixabay(pixKey, special, "en", 6_000)] : []),
-          ...(dutch ? [pixabay(pixKey, dutch, "nl", 6_000)] : []),
-          ...(english ? [pixabay(pixKey, english, "en", 6_000)] : []),
-        ]
-      : [],
-  );
+  const asks: [string | undefined, "nl" | "en"][] = [[special[1], "nl"], [special[0], "en"], [dutch, "nl"], [english, "en"]];
+  const pixabayFound = settle(pixKey ? asks.flatMap(([term, lang]) => (term ? [pixabay(pixKey, term, lang, 6_000)] : [])) : []);
   const reserves = settle(pexKey ? terms.slice(0, 8).map((t) => pexels(pexKey, t, 8_000)) : []);
   const lists: Candidate[][] = [];
   let answers = true;
@@ -396,7 +390,7 @@ async function stockPhotos(client: Anthropic, dish: Dish, count: number, earlier
   const found = [...fromPixabay.slice(0, 8), ...inTurn(lists), ...fromPexels];
   const unique = found.filter(once()).slice(0, fromPixabay.length ? 16 : 12);
   console.log(
-    `Foto zoeken: ${fromPixabay.length} van Pixabay (${pixKey ? [special, dutch, english].filter(Boolean).join(" | ") : "geen sleutel"}), ` +
+    `Foto zoeken: ${fromPixabay.length} van Pixabay (${pixKey ? asks.flatMap(([term]) => term ?? []).join(" | ") : "geen sleutel"}), ` +
       `${fromOpenverse} van Openverse, ${fromPexels.length} van Pexels (${terms.join(" | ")})`,
   );
   const choices = await earlier;
@@ -463,7 +457,7 @@ function varied(judged: Judged[]): Judged[] {
 }
 
 /**
- * At most 900 pixels, as the app stores it: five photos have to fit in one answer (Vercel sends at most 4.5 MB).
+ * At most 900 pixels, as the app stores it: six photos have to fit in one answer (Vercel sends at most 4.5 MB).
  * Null if it can't be used as a recipe photo: a narrow strip or a tiny picture (same limits as cropSmall in src/util.ts).
  */
 async function smaller(img: { type: ImageType; data: string }): Promise<{ type: ImageType; data: string } | null> {
