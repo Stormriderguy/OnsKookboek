@@ -94,7 +94,7 @@ Regels:
   - tastes (hoe smaakt het): ${TASTES.join(", ")}. Hooguit 2.
   - kinds (soort gerecht): ${KINDS.join(", ")}. Meestal 1.
   - mains (hoofdingrediënt): ${MAINS.join(", ")}. Kies Vlees, Kip, Vis of Schaaldieren als dat het hoofdbestanddeel is. Kies Vegetarisch als er geen vlees, kip, vis of schaaldieren in zit, en daarnaast Veganistisch als er ook geen ei, zuivel, honing of andere dierlijke producten in zitten. Kies Ei alleen als ei het hoofdbestanddeel is (zoals een omelet).
-- dish_photo: staat er op een foto een afbeelding van het klaargemaakte gerecht (het eten zelf, bijvoorbeeld de foto naast de tekst in een kookboek, of een foto van het bord)? Geef dan photo = het nummer van die foto (1 voor de eerste) en de randen van alleen die afbeelding van het eten, in procenten van de breedte en hoogte van de foto: left en right van links gemeten, top en bottom van boven gemeten (0 tot 100). Neem geen tekst, kantlijn of tafel mee als dat kan. Kies bij meer afbeeldingen de grootste. Is er geen afbeelding van het gerecht, of is het eten maar half of als smal randje te zien (bijvoorbeeld de rand van de volgende pagina), geef dan photo 0 en alle randen 0.
+- dish_photo: staat er op een foto een afbeelding van het klaargemaakte gerecht (het eten zelf, bijvoorbeeld de foto naast de tekst in een kookboek, of een foto van het bord)? Geef dan photo = het nummer van die foto (1 voor de eerste) en de randen van alleen die afbeelding van het eten, in hele pixels van die foto: left en right gemeten vanaf de linkerrand, top en bottom vanaf de bovenrand. Neem geen tekst, kantlijn of tafel mee als dat kan. Kies bij meer afbeeldingen de grootste. Is er geen afbeelding van het gerecht, of is het eten maar half of als smal randje te zien (bijvoorbeeld de rand van de volgende pagina), geef dan photo 0 en alle randen 0.
 - dish: zoek uit welk gerecht dit eigenlijk is, aan de hand van de naam, de ingrediënten en de bereiding. Bedenk ook onder welke namen hetzelfde of een vergelijkbaar gerecht in andere landen bekend is: veel gerechten hebben in Engeland, Australië, Amerika, Duitsland of Frankrijk een eigen, bekende naam, en een regionale of oudere naam in het eigen land. name_en: de naam waaronder Engelstaligen dit gerecht kennen (de echte, gangbare naam als die er is, niet een vertaling of omschrijving). search_terms: 4 korte zoektermen van 2 of hooguit 3 woorden om een foto van precies dit gerecht te vinden in een fotobank, de meest precieze eerst: eerst de bekende namen van het gerecht in andere landen (in die taal, bijvoorbeeld Engels of Duits), daarna een korte Engelse omschrijving van het eten zoals "potato gratin". Fotobanken vinden niets bij lange zoektermen. Geen merknamen. looks: in één Engelse zin hoe het klaargemaakte gerecht eruitziet (vorm, kleur, hoe het wordt opgediend).`;
 
 const MORE_PAGES = `Er zijn meerdere foto's. Samen vormen ze één recept, bijvoorbeeld pagina 1 en 2, of een foto van de ingrediënten en een van de bereiding. Geef één recept terug:
@@ -273,6 +273,7 @@ async function stockPhoto(client: Anthropic, dish: Dish): Promise<StockPhoto | n
     },
     { timeout: Math.max(3_000, left()) },
   );
+  if (check.stop_reason !== "end_turn") throw new Error(`Fotocheck zonder bruikbaar antwoord (stop_reason ${check.stop_reason})`);
   const text = check.content.find((b) => b.type === "text")?.text ?? "";
   const choice = Number((JSON.parse(text || "{}") as { choice?: unknown }).choice);
   const pick = Number.isInteger(choice) && choice >= 1 ? shown[choice - 1] : undefined;
@@ -345,6 +346,7 @@ async function inspectPhotos(
       },
     ],
   });
+  if (response.stop_reason !== "end_turn") throw new Error(`Geen bruikbaar antwoord (stop_reason ${response.stop_reason})`);
   const text = response.content.find((b) => b.type === "text")?.text ?? "";
   const photos = (JSON.parse(text || "{}") as { photos?: unknown }).photos;
   const at = (i: number) => (Array.isArray(photos) ? ((photos[i] ?? {}) as { turn?: unknown; handwritten?: unknown }) : {});
@@ -427,6 +429,29 @@ async function readRecipe(client: Anthropic, images: { type: ImageType; data: st
   return Object.assign(response, { transcribed: texts.filter(Boolean).length });
 }
 
+type DishPhoto = { photo: number; left: number; top: number; right: number; bottom: number };
+
+/**
+ * The edges of the dish picture from pixels (Claude points those out best) to percent (what the app expects).
+ * If the size is unknown, or so big that Claude saw a smaller version, the app gets the whole photo.
+ */
+async function inPercent(d: DishPhoto, images: { data: string }[]): Promise<DishPhoto> {
+  const img = images[d.photo - 1];
+  if (!img) return d;
+  try {
+    const { default: sharp } = await import("sharp");
+    const { width = 0, height = 0 } = await sharp(Buffer.from(img.data, "base64")).metadata();
+    const seenAsSent = width > 0 && height > 0 && Math.max(width, height) <= 2576 && Math.ceil(width / 28) * Math.ceil(height / 28) <= 4784;
+    if (seenAsSent) {
+      const pct = (px: number, size: number) => (px / size) * 100;
+      return { photo: d.photo, left: pct(d.left, width), top: pct(d.top, height), right: pct(d.right, width), bottom: pct(d.bottom, height) };
+    }
+  } catch (e) {
+    console.error("Afmetingen van de foto onbekend:", e);
+  }
+  return { photo: d.photo, left: 0, top: 0, right: 100, bottom: 100 };
+}
+
 export async function POST(request: Request): Promise<Response> {
   if (!SUPABASE_URL || !SUPABASE_KEY || !process.env.ANTHROPIC_API_KEY) {
     console.error("Scan: omgevingsvariabelen ontbreken");
@@ -504,7 +529,8 @@ export async function POST(request: Request): Promise<Response> {
       return json(422, { error: "onleesbaar" });
     }
     console.log(`Scan klaar: ${response.usage.input_tokens} in, ${response.usage.output_tokens} uit`);
-    const recipe = JSON.parse(text) as { title?: string; dish?: Omit<Dish, "title">; dish_photo?: { photo?: number } };
+    const recipe = JSON.parse(text) as { title?: string; dish?: Omit<Dish, "title">; dish_photo?: DishPhoto };
+    if (recipe.dish_photo) recipe.dish_photo = await inPercent(recipe.dish_photo, images);
     // Only look on the internet when the scanned photos show no picture of the dish.
     const dishOnScan = (recipe.dish_photo?.photo ?? 0) >= 1;
     let stock: StockPhoto | null = null;

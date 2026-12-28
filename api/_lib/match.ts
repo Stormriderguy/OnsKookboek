@@ -7,7 +7,23 @@ const MODEL = "claude-haiku-5-5";
 
 type Line = { qty: string; unit: string; name: string };
 
-const json = <T>(response: Anthropic.Message): T => JSON.parse(response.content.find((b) => b.type === "text")?.text || "{}") as T;
+/** Grams per unit where nothing has to be estimated (ml and l count as 1 g per ml). */
+const GRAMS: Record<string, number> = { g: 1, kg: 1000, ml: 1, l: 1000 };
+
+/** "1,5" kg → 1500, "1/2" l → 500. Null when the unit or the amount ("2-3", a spoon, a piece) needs an estimate. */
+function weighed(l: Line): number | null {
+  const m = /^(\d+(?:[.,]\d+)?)(?:\/(\d+))?$/.exec(l.qty.trim());
+  const per = GRAMS[l.unit.trim().toLowerCase()];
+  const g = m && per ? (Number(m[1].replace(",", ".")) / Number(m[2] ?? 1)) * per : 0;
+  return Number.isFinite(g) && g > 0 ? g : null;
+}
+
+/** Claude's answer as JSON. Throws when it was cut off or declined, so that is never saved as "no product fits". */
+function json<T>(response: Anthropic.Message): T {
+  const text = response.content.find((b) => b.type === "text")?.text;
+  if (response.stop_reason !== "end_turn" || !text) throw new Error(`Geen bruikbaar antwoord van Claude (stop_reason ${response.stop_reason})`);
+  return JSON.parse(text) as T;
+}
 
 /**
  * For each ingredient line: the NEVO code (0 when nothing fits) and the grams for the whole line.
@@ -20,7 +36,7 @@ export async function linkIngredients(client: Anthropic, db: SupabaseClient, lin
   // 1. Search words in the style of the Dutch food table, and the weight in grams.
   const first = await client.messages.create({
     model: MODEL,
-    max_tokens: 4000,
+    max_tokens: 8000,
     output_config: {
       effort: "low",
       format: {
@@ -49,7 +65,7 @@ export async function linkIngredients(client: Anthropic, db: SupabaseClient, lin
         content:
           `Dit zijn de ingrediënten van een recept:\n${list}\n\n` +
           `Geef per ingrediënt (${lines.length} in totaal, in dezelfde volgorde):\n` +
-          "- zoek: 2 of 3 korte zoekwoorden om het product te vinden in het Nederlandse voedingsstoffenbestand NEVO. Gebruik de algemene productnaam zoals NEVO die schrijft, zonder merk of bereiding die er niet toe doet. Voorbeelden: \"marietjes\" → [\"biscuit maria\", \"biscuit\"]; \"Zeeuws meisje\" → [\"margarine\", \"halvarine\"]; \"2 kleine rijpe avocado's\" → [\"avocado\"]; \"kerstomaten\" → [\"tomaat\", \"cherrytomaat\"].\n" +
+          "- zoek: 1 tot 3 korte zoekwoorden om het product te vinden in het Nederlandse voedingsstoffenbestand NEVO. Gebruik de algemene productnaam zoals NEVO die schrijft, zonder merk of bereiding die er niet toe doet. Voorbeelden: \"marietjes\" → [\"biscuit maria\", \"biscuit\"]; \"Zeeuws meisje\" → [\"margarine\", \"halvarine\"]; \"2 kleine rijpe avocado's\" → [\"avocado\"]; \"kerstomaten\" → [\"tomaat\", \"cherrytomaat\"].\n" +
           "- gram: het gewicht in gram van de hele regel (hoeveelheid × eenheid). Reken eenheden om met gangbare gewichten, bijvoorbeeld 1 ei 50 g, 1 el olie 13 g, 1 el suiker 12 g, 1 tl 5 g, 1 teen knoflook 4 g, 1 middelgrote ui 100 g. Bij ml of l: ongeveer 1 g per ml. Staat er geen hoeveelheid, schat dan een gebruikelijke hoeveelheid voor dit recept. Bij \"naar smaak\" of \"snufje\": 1.",
       },
     ],
@@ -80,7 +96,7 @@ export async function linkIngredients(client: Anthropic, db: SupabaseClient, lin
     .join("\n");
   const second = await client.messages.create({
     model: MODEL,
-    max_tokens: 2000,
+    max_tokens: 8000,
     output_config: {
       effort: "low",
       format: {
@@ -107,7 +123,7 @@ export async function linkIngredients(client: Anthropic, db: SupabaseClient, lin
   return lines.map((_, i) => {
     const code = Number(codes[i]);
     const ok = Number.isInteger(code) && candidates[i].some((f) => f.code === code);
-    const g = Number(asked[i]?.gram);
+    const g = weighed(lines[i]) ?? Number(asked[i]?.gram);
     return { nevo: ok ? code : 0, g: Number.isFinite(g) && g > 0 ? Math.round(g * 10) / 10 : 0 };
   });
 }
