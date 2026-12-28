@@ -55,6 +55,7 @@ Het schema staat in `supabase/schema.sql`; dat bestand is leidend. De eigenaar p
 - `profiles`, `recipes`, `favorites`: namen, recepten en favorieten per persoon. `recipes.ingredients` is `[{qty, unit, name}]`; `recipes.photos` bevat paden in de bucket `recipe-photos`.
 - `access_code`, `join_attempts`, `scan_usage`: de toegangscode, foute pogingen en de daglimiet voor scannen.
 - `nevo`, `recipe_nutrition`: de voedingswaarden.
+- `photo_choices`: welke passende foto's er na een scan te zien waren en welke gekozen is.
 
 Beveiliging (Row Level Security op alle tabellen):
 
