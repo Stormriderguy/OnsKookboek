@@ -2,24 +2,19 @@
 // een lid kan hem ook meteen laten bijwerken met de knop in de app. Alleen de nieuwste wordt bewaard,
 // als kookboek-pdf/Ons-Kookboek.pdf in Supabase. Leden downloaden hem via de app.
 //
-// Nodig in Vercel: SUPABASE_SECRET_KEY (de geheime sleutel van Supabase, om alle recepten te lezen en het bestand
-// op te slaan; komt nooit in de browser) en CRON_SECRET (een zelfgekozen wachtwoord waarmee Vercel de wekelijkse
-// taak start).
+// Nodig in Vercel: SUPABASE_SECRET_KEY en CRON_SECRET (zie _lib/supabase.ts).
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { PDFDocument, rgb, StandardFonts, type PDFFont, type PDFImage, type PDFPage } from "pdf-lib";
 import sharp from "sharp";
 import Anthropic from "@anthropic-ai/sdk";
 import { linkIngredients } from "./_lib/match.js";
 import { lineKey, NEVO_SOURCE, nl, nutriScore, scaled, totals, type NevoFood, type NutritionItem } from "./_lib/nutrition.js";
+import { adminClient, fromCron, inBatches, json, memberToken, PUBLIC_KEY, SUPABASE_URL } from "./_lib/supabase.js";
 
 const BUCKET_PHOTOS = "recipe-photos";
 const BUCKET_PDF = "kookboek-pdf";
 const FILE = "Ons-Kookboek.pdf";
 const MIN_MINUTES_BETWEEN = 10; // a member can ask for a fresh PDF at most this often
-
-const SUPABASE_URL = (process.env.VITE_SUPABASE_URL ?? "").replace(/\/+$/, "");
-const PUBLIC_KEY = process.env.VITE_SUPABASE_PUBLISHABLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || "";
-const SECRET_KEY = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "";
 
 type Ingredient = { qty?: string; unit?: string; name?: string };
 type Row = {
@@ -42,31 +37,20 @@ type Row = {
   created_by_name: string | null;
 };
 
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
-
 // ---------------------------------------------------------------------------
 // Who may start it
 // ---------------------------------------------------------------------------
 
 /** Vercel's weekly job: it sends CRON_SECRET along. */
 export async function GET(request: Request): Promise<Response> {
-  const secret = process.env.CRON_SECRET;
-  if (!secret || request.headers.get("authorization") !== `Bearer ${secret}`) return json(401, { error: "niet_toegestaan" });
+  if (!fromCron(request)) return json(401, { error: "niet_toegestaan" });
   return run();
 }
 
 /** "Nu bijwerken" in the app: only members, and not more often than every few minutes. */
 export async function POST(request: Request): Promise<Response> {
-  const token = /^Bearer\s+(\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
-  if (!token || !SUPABASE_URL || !PUBLIC_KEY) return json(401, { error: "niet_ingelogd" });
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/is_member`, {
-    method: "POST",
-    headers: { apikey: PUBLIC_KEY, Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: "{}",
-    signal: AbortSignal.timeout(10_000),
-  }).catch(() => null);
-  if (!res?.ok || (await res.json().catch(() => false)) !== true) return json(401, { error: "niet_ingelogd" });
+  const token = await memberToken(request);
+  if (!token) return json(401, { error: "niet_ingelogd" });
 
   // One recipe, to share or print: { recipe: "<id>" }. Read as the member, so no secret key is needed.
   const body = (await request.json().catch(() => ({}))) as { recipe?: unknown };
@@ -79,11 +63,6 @@ export async function POST(request: Request): Promise<Response> {
     return json(200, { ok: true, updated: updated.toISOString(), fresh: false });
   }
   return run();
-}
-
-function adminClient(): SupabaseClient | null {
-  if (!SUPABASE_URL || !SECRET_KEY) return null;
-  return createClient(SUPABASE_URL, SECRET_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 
 async function lastUpdate(admin: SupabaseClient): Promise<Date | null> {
@@ -237,13 +216,6 @@ async function smallPhoto(admin: SupabaseClient, path: string): Promise<Buffer |
     console.error("PDF: foto overgeslagen:", path, String(e));
     return null;
   }
-}
-
-/** Runs `fn` over the items, a few at a time. */
-async function inBatches<T, R>(items: T[], size: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-  const out: R[] = [];
-  for (let i = 0; i < items.length; i += size) out.push(...(await Promise.all(items.slice(i, i + size).map(fn))));
-  return out;
 }
 
 // ---------------------------------------------------------------------------

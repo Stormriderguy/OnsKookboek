@@ -62,8 +62,8 @@ De code staat in [github.com/Stormriderguy/OnsKookboek](https://github.com/Storm
    - `VITE_SUPABASE_URL`: de Project URL uit Supabase (knop **Connect**)
    - `VITE_SUPABASE_ANON_KEY` (of `VITE_SUPABASE_PUBLISHABLE_KEY`, zoals Supabase hem noemt): de **publishable**- of **anon**-sleutel uit Supabase
    - `ANTHROPIC_API_KEY`: de API-sleutel van Claude voor het scannen (maken op console.anthropic.com → **API Keys**). Alleen voor **Production**, en zet **Sensitive** aan. Deze naam begint bewust niet met `VITE_`: zo blijft de sleutel op de server van Vercel en komt hij nooit in de browser.
-   - `SUPABASE_SECRET_KEY`: de **geheime** sleutel van Supabase (Project Settings → API Keys → Secret keys, begint met `sb_secret_`). Alleen voor de wekelijkse PDF: daarmee leest de functie alle recepten en slaat ze de PDF op. Alleen **Production**, **Sensitive** aan. Nooit met `VITE_` ervoor en nooit in de app of in Git.
-   - `CRON_SECRET`: een zelfbedacht lang wachtwoord (bijvoorbeeld 30 willekeurige letters en cijfers). Vercel stuurt het mee als het de wekelijkse taak start, zodat niemand anders die kan starten. Alleen **Production**, **Sensitive** aan.
+   - `SUPABASE_SECRET_KEY`: de **geheime** sleutel van Supabase (Project Settings → API Keys → Secret keys, begint met `sb_secret_`). Alleen voor de wekelijkse PDF en de wekelijkse back-up: daarmee lezen die functies alle recepten en slaan ze het resultaat op. Alleen **Production**, **Sensitive** aan. Nooit met `VITE_` ervoor en nooit in de app of in Git.
+   - `CRON_SECRET`: een zelfbedacht lang wachtwoord (bijvoorbeeld 30 willekeurige letters en cijfers). Vercel stuurt het mee als het een wekelijkse taak start (de PDF en de back-up), zodat niemand anders die kan starten. Alleen **Production**, **Sensitive** aan.
    - `PIXABAY_API_KEY` (optioneel, maar aan te raden): gratis sleutel van pixabay.com/api/docs (maak een gratis account; na inloggen staat de sleutel op die pagina), als extra bron voor een passende foto. Pixabay is ook in het Nederlands te doorzoeken. Alleen **Production**, **Sensitive** aan. Zonder deze sleutel werkt alles gewoon.
    - `PEXELS_API_KEY` (optioneel): sleutel van pexels.com/api, als extra bron voor een passende foto naast Openverse. Pexels gaf in november 2026 geen nieuwe sleutels uit; zonder deze sleutel werkt alles gewoon.
 3. Start een nieuwe deploy (**Deployments → ⋯ → Redeploy**), zodat de sleutels worden meegenomen. Kies daarbij de bovenste, nieuwste versie: een oudere kiezen zet die oude versie weer online.
@@ -79,6 +79,27 @@ Gebruik nooit de `service_role`- of `secret`-sleutel: die geeft volledige toegan
 - **Kopiëren:** met **Kopiëren** maak je een eigen versie van een recept van iemand anders. Je past aan wat je wilt en slaat het op als nieuw recept op je eigen naam; het origineel blijft zoals het is. De foto's worden mee gekopieerd.
 
 Voor de PDF moet `supabase/schema.sql` één keer opnieuw gedraaid worden (nieuwe map `kookboek-pdf`), en moeten `SUPABASE_SECRET_KEY` en `CRON_SECRET` in Vercel staan (zie hierboven).
+
+## Back-up
+
+Er zijn twee soorten back-up. Samen dekken ze een gewist recept én het verlies van het hele Supabase-project.
+
+- **Elke week automatisch:** in de nacht van zondag op maandag bewaart Vercel alle recepten en foto's in Supabase (map `kookboek-backup`, alleen voor leden). Elke back-up blijft 12 weken staan. Elke foto wordt maar één keer bewaard, dus het kost weinig ruimte. In het menu **Filters** zie je wanneer de laatste is gemaakt, en met **Nu maken** maak je er meteen een (hooguit eens per 10 minuten).
+- **Zelf bewaren:** met **Filters** → **Back-up downloaden** krijg je een zip-bestand met alle recepten en foto's van dat moment. Doe dit af en toe op de computer en bewaar het bestand buiten Supabase, bijvoorbeeld in OneDrive. Dit is de enige kopie die overblijft als het Supabase-project zelf verdwijnt.
+
+Favorieten zitten er niet in, want die zijn persoonlijk en alle leden kunnen een back-up openen. Een gewist recept blijft nog 12 weken in de back-up staan.
+
+**Een recept terugzetten** doe je op de computer, in de map van het project:
+
+1. Zorg dat `VITE_SUPABASE_URL` en `SUPABASE_SECRET_KEY` in het bestand `.env` staan (net als voor `npm run nevo`) en typ één keer `npm install`.
+2. Typ `npm run herstel`. Je ziet welke recepten wel in een wekelijkse back-up staan, maar niet meer in het kookboek.
+3. Typ de nummers van de recepten die je terug wilt, of `alles`. Druk je alleen op Enter, dan verandert er niets.
+
+Heb je een zip-bestand, zet dat dan in dezelfde map en typ `npm run herstel` met de naam van het bestand erachter. Een recept dat nog in het kookboek staat, blijft altijd zoals het is, ook als het na de back-up is gewijzigd.
+
+**Helemaal opnieuw beginnen** (nieuw Supabase-project): volg eerst de stappen hierboven om Supabase en Vercel in te stellen, zet de nieuwe gegevens in `.env` en zet daarna het zip-bestand terug met `alles`. De recepten hebben dan meteen weer de juiste naam. Zodra iemand met de code en dezelfde naam binnenkomt, kan diegene de eigen recepten ook weer wijzigen.
+
+Eén keer nodig: `supabase/schema.sql` opnieuw draaien (nieuwe map `kookboek-backup`). `SUPABASE_SECRET_KEY` en `CRON_SECRET` staan al in Vercel voor de PDF.
 
 ## Voedingswaarden en Nutri-Score
 

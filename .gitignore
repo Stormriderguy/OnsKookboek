@@ -20,3 +20,6 @@ NEVO*
 nevo*.csv
 nevo*.txt
 nevo*.zip
+
+# Gedownloade back-ups van het kookboek
+Ons-Kookboek-backup-*.zip
