@@ -55,9 +55,10 @@ const SCHEMA = {
       properties: {
         name_en: { type: "string" },
         search_terms: { type: "array", items: { type: "string" } },
+        names_local: { type: "array", items: { type: "string" } },
         looks: { type: "string" },
       },
-      required: ["name_en", "search_terms", "looks"],
+      required: ["name_en", "search_terms", "names_local", "looks"],
       additionalProperties: false,
     },
     dish_photo: {
@@ -96,7 +97,7 @@ Regels:
   - kinds (soort gerecht): ${KINDS.join(", ")}. Meestal 1.
   - mains (hoofdingrediënt): ${MAINS.join(", ")}. Kies Vlees, Kip, Vis of Schaaldieren als dat het hoofdbestanddeel is. Kies Vegetarisch als er geen vlees, kip, vis of schaaldieren in zit, en daarnaast Veganistisch als er ook geen ei, zuivel, honing of andere dierlijke producten in zitten. Kies Ei alleen als ei het hoofdbestanddeel is (zoals een omelet).
 - dish_photo: staat er op een foto een afbeelding van het klaargemaakte gerecht (het eten zelf, bijvoorbeeld de foto naast de tekst in een kookboek, of een foto van het bord)? Geef dan photo = het nummer van die foto (1 voor de eerste) en de randen van alleen die afbeelding van het eten, in hele pixels van die foto: left en right gemeten vanaf de linkerrand, top en bottom vanaf de bovenrand. Neem geen tekst, kantlijn of tafel mee als dat kan. Kies bij meer afbeeldingen de grootste. Is er geen afbeelding van het gerecht, of is het eten maar half of als smal randje te zien (bijvoorbeeld de rand van de volgende pagina), geef dan photo 0 en alle randen 0.
-- dish: zoek uit welk gerecht dit eigenlijk is, aan de hand van de naam, de ingrediënten en de bereiding. Bedenk ook onder welke namen hetzelfde of een vergelijkbaar gerecht in andere landen bekend is: veel gerechten hebben in Engeland, Australië, Amerika, Duitsland of Frankrijk een eigen, bekende naam, en een regionale of oudere naam in het eigen land. name_en: de naam waaronder Engelstaligen dit gerecht kennen (de echte, gangbare naam als die er is, niet een vertaling of omschrijving). search_terms: 4 korte zoektermen van 2 of hooguit 3 woorden om een foto van precies dit gerecht te vinden in een fotobank, de meest precieze eerst: eerst de bekende namen van het gerecht in andere landen (in die taal, bijvoorbeeld Engels of Duits), daarna een korte Engelse omschrijving van het eten zoals "potato gratin". Fotobanken vinden niets bij lange zoektermen. Geen merknamen. looks: in één Engelse zin hoe het klaargemaakte gerecht eruitziet (vorm, kleur, hoe het wordt opgediend), met de kleur die bij deze ingrediënten hoort: tapenade van vooral zongedroogde tomaten is rood, niet zwart.`;
+- dish: zoek uit welk gerecht dit eigenlijk is, aan de hand van de naam, de ingrediënten en de bereiding. Bedenk ook onder welke namen hetzelfde of een vergelijkbaar gerecht in andere landen bekend is: veel gerechten hebben in Engeland, Australië, Amerika, Duitsland of Frankrijk een eigen, bekende naam, en een regionale of oudere naam in het eigen land. name_en: de naam waaronder Engelstaligen dit gerecht kennen (de echte, gangbare naam als die er is, niet een vertaling of omschrijving). search_terms: 4 korte zoektermen van 2 of hooguit 3 woorden om een foto van precies dit gerecht te vinden in een fotobank, de meest precieze eerst: eerst de bekende namen van het gerecht in andere landen (in die taal, bijvoorbeeld Engels of Duits), daarna een korte Engelse omschrijving van het eten zoals "potato gratin". Fotobanken vinden niets bij lange zoektermen. Geen merknamen. names_local: de gewone naam van ditzelfde gerecht in het Duits, Nederlands en Frans, in die volgorde, elk 1 of 2 woorden, zoals mensen het bij hun eigen foto zetten: bij kruidenboter "Kräuterbutter", "kruidenboter" en "beurre persillé". looks: in één Engelse zin hoe het klaargemaakte gerecht eruitziet (vorm, kleur, hoe het wordt opgediend), met de kleur die bij deze ingrediënten hoort: tapenade van vooral zongedroogde tomaten is rood, niet zwart.`;
 
 const MORE_PAGES = `Er zijn meerdere foto's. Samen vormen ze één recept, bijvoorbeeld pagina 1 en 2, of een foto van de ingrediënten en een van de bereiding. Geef één recept terug:
 - Neem elk ingrediënt maar één keer op, ook als het op meer foto's te zien is.
@@ -119,27 +120,33 @@ function rpc(name: string, token: string) {
 type StockPhoto = { type: string; data: string; credit: string; link: string; source: string };
 
 /** What the reading step found out about the dish, used to find and check a photo. */
-type Dish = { title: string; name_en: string; search_terms: string[]; looks: string };
+type Dish = { title: string; name_en: string; search_terms: string[]; names_local?: string[]; looks: string };
 
 /** A photo that might show the dish: a small preview for checking, and the bigger picture to keep. */
 type Candidate = { preview: string; full: string; credit: string; link: string; source: string };
 
 const UA = { "User-Agent": "OnsKookboek/1.0 (recepten-app)" };
 
+/** Photos whose title starts with the search term first: "Kräuterbutter" shows the butter, "Steak mit Kräuterbutter" the steak. */
+function namedFirst<T>(term: string, photos: T[], title: (p: T) => string | undefined): T[] {
+  const named = (p: T) => (title(p) ?? "").toLowerCase().startsWith(term.toLowerCase());
+  return [...photos.filter(named), ...photos.filter((p) => !named(p))];
+}
+
 /**
  * Openverse: free-to-use photos (Creative Commons) from all over the internet, mostly Flickr. No key needed.
  * Only licences that allow changing the photo (we resize it). The maker and licence must be named.
  */
-async function openverse(term: string, ms: number): Promise<Candidate[]> {
+async function openverse(term: string, ms: number, size = 6): Promise<Candidate[]> {
   const url =
     `https://api.openverse.org/v1/images/?q=${encodeURIComponent(term)}` +
-    "&license_type=modification&category=photograph&mature=false&page_size=6";
+    `&license_type=modification&category=photograph&mature=false&page_size=${size}`;
   const res = await fetch(url, { headers: UA, signal: AbortSignal.timeout(ms) });
   if (!res.ok) throw new Error(`Openverse gaf ${res.status}`);
   const found = (await res.json()) as {
-    results?: { url: string; thumbnail: string; creator?: string; license: string; license_version?: string; foreign_landing_url: string }[];
+    results?: { title?: string; url: string; thumbnail: string; creator?: string; license: string; license_version?: string; foreign_landing_url: string }[];
   };
-  return (found.results ?? []).map((h) => {
+  return namedFirst(term, found.results ?? [], (h) => h.title).map((h) => {
     const licence = `CC ${h.license.toUpperCase()}${h.license_version ? ` ${h.license_version}` : ""}`;
     return {
       preview: h.thumbnail,
@@ -149,6 +156,43 @@ async function openverse(term: string, ms: number): Promise<Candidate[]> {
       source: "Openverse",
     };
   });
+}
+
+/**
+ * Wikimedia Commons: free-to-use photos, no key needed. The search is often too busy; it then answers 200 with an
+ * error in the text, so that is checked, and it gets one more try.
+ */
+async function commons(term: string, ms: number): Promise<Candidate[]> {
+  const url =
+    "https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=12" +
+    `&gsrsearch=${encodeURIComponent(`${term} filetype:bitmap`)}&prop=imageinfo&iiprop=url|mime|extmetadata&iiurlwidth=640`;
+  type Page = {
+    index: number;
+    title: string;
+    imageinfo?: { thumburl?: string; url: string; descriptionurl: string; mime: string; extmetadata?: Record<string, { value?: unknown } | undefined> }[];
+  };
+  const until = Date.now() + ms;
+  for (let attempt = 1; ; attempt++) {
+    const res = await fetch(url, { headers: UA, signal: AbortSignal.timeout(Math.max(1, until - Date.now())) });
+    const found = res.ok ? ((await res.json()) as { error?: { code?: string }; query?: { pages?: Record<string, Page> } }) : null;
+    if (!found || found.error) {
+      if (attempt === 1 && until - Date.now() > 2_000) {
+        await new Promise((r) => setTimeout(r, 1_000));
+        continue;
+      }
+      throw new Error(`Wikimedia Commons gaf ${found?.error?.code ?? res.status}`);
+    }
+    const pages = Object.values(found.query?.pages ?? {}).sort((a, b) => a.index - b.index);
+    return namedFirst(term, pages, (p) => p.title.replace(/^[^:]*:/, "")).flatMap((p) => {
+      const info = p.imageinfo?.[0];
+      if (!info || !IMAGE_TYPES.includes(info.mime as ImageType)) return [];
+      const meta = (key: string) => String(info.extmetadata?.[key]?.value ?? "").replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim().slice(0, 80);
+      const licence = meta("LicenseShortName");
+      const preview = info.thumburl ?? info.url;
+      // The thumbnail (640 to 960 pixels wide) is big enough to keep: the app stores at most 900 pixels.
+      return [{ preview, full: preview, credit: [meta("Artist"), licence && `(${licence})`].filter(Boolean).join(" "), link: info.descriptionurl, source: "Wikimedia Commons" }];
+    });
+  }
 }
 
 /** Pexels (free to use and to change). Only used if PEXELS_API_KEY is set (Pexels gave out no new keys on 8 Nov 2026). */
@@ -177,7 +221,8 @@ async function fetchImage(src: string, ms: number, maxBytes: number): Promise<{ 
 /**
  * Finds a photo of the dish for a recipe without one. Collects a few candidates from Openverse (all over the
  * internet, Creative Commons) and, if it has a key, Pexels; then Claude looks at them and only a photo
- * that clearly shows this dish is used. No photo is better than a wrong one. At most about 35 seconds.
+ * that clearly shows this dish is used. If none does, there is one more round with the German, Dutch and French
+ * name, in Openverse and Wikimedia Commons. No photo is better than a wrong one. At most about 35 seconds.
  */
 async function stockPhoto(client: Anthropic, dish: Dish): Promise<StockPhoto | null> {
   const deadline = Date.now() + 35_000;
@@ -187,9 +232,9 @@ async function stockPhoto(client: Anthropic, dish: Dish): Promise<StockPhoto | n
   // full terms. Pairs with only general words would give random photos.
   // The common name goes first: it finds the most ("tapenade": 20, "tomato tapenade": 1), and Openverse allows few searches a day.
   const general = ["dish", "dishes", "food", "meal", "recipe", "plate", "bowl", "homemade", "slice", "slices", "cake", "dutch", "no-bake", "with"];
-  const full = [dish.name_en, ...dish.search_terms]
-    .map((t) => t.toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 80))
-    .filter(Boolean);
+  const clean = (list: string[]) =>
+    list.map((t) => t.toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 80)).filter(Boolean);
+  const full = clean([dish.name_en, ...dish.search_terms]);
   const pairs = full.flatMap((t) => {
     const w = t.split(" ");
     return w.slice(0, -1).map((_, i) => `${w[i]} ${w[i + 1]}`);
@@ -197,7 +242,6 @@ async function stockPhoto(client: Anthropic, dish: Dish): Promise<StockPhoto | n
   const terms = [...new Set([...full, ...pairs])]
     .filter((t) => t.length >= 4 && t.split(" ").some((w) => !general.includes(w)))
     .slice(0, 12);
-  if (!terms.length) return null;
 
   // 1. Candidates. Openverse first, three search terms at a time (it gets stuck with more), until there are enough.
   //    Pexels (only with a key) searches at the same time; its photos come after Openverse's.
@@ -210,11 +254,16 @@ async function stockPhoto(client: Anthropic, dish: Dish): Promise<StockPhoto | n
   const pexKey = process.env.PEXELS_API_KEY;
   const reserves = settle(pexKey ? terms.slice(0, 8).map((t) => pexels(pexKey, t, 8_000)) : []);
   let found: Candidate[] = [];
+  let answers = true;
+  const asked = new Set<string>();
   for (let i = 0; i < terms.length && found.length < 6 && left() > 20_000; i += 3) {
-    const round = await settle(terms.slice(i, i + 3).map((t) => openverse(t, 6_000)));
+    const now = terms.slice(i, i + 3);
+    now.forEach((t) => asked.add(t));
+    const round = await settle(now.map((t) => openverse(t, 6_000)));
     found = found.concat(round.photos);
     if (!round.answered) {
       console.log("Openverse geeft geen antwoord");
+      answers = false;
       break;
     }
   }
@@ -223,13 +272,50 @@ async function stockPhoto(client: Anthropic, dish: Dish): Promise<StockPhoto | n
   const seen = new Set<string>();
   const unique = found.filter((c) => !seen.has(c.full) && seen.add(c.full)).slice(0, 8);
   console.log(`Foto zoeken: ${fromOpenverse} van Openverse, ${found.length - fromOpenverse} van Pexels (${terms.join(" | ")})`);
+  let pick = await choosePhoto(client, dish, unique, left);
+
+  // 2. Nothing suitable: once more with the names people elsewhere give their own photos. "herb butter" only gave
+  //    shrimps and potatoes with it, "Kräuterbutter" the butter itself. Commons is asked one name at a time, as it wants.
+  const local = [...new Set(clean(dish.names_local ?? []))].filter((t) => t.length >= 4).slice(0, 3);
+  if (!pick && local.length && left() > 15_000) {
+    const fresh = answers ? local.filter((t) => !asked.has(t)) : [];
+    const perName = async (names: string[], search: (t: string) => Promise<Candidate[]>, atOnce: boolean) => {
+      const lists: Candidate[][] = [];
+      if (atOnce) lists.push(...(await Promise.all(names.map(async (t) => (await settle([search(t)])).photos))));
+      else for (const t of names) if (left() > 12_000) lists.push((await settle([search(t)])).photos);
+      // The first of each name, then the second of each name, and so on, so every name gets its turn.
+      return Array.from({ length: Math.max(0, ...lists.map((l) => l.length)) }, (_, i) => lists.flatMap((l) => l[i] ?? [])).flat();
+    };
+    const more = await Promise.all([perName(fresh, (t) => openverse(t, 5_000, 12), true), perName(local, (t) => commons(t, 4_000), false)]);
+    // Not the photos Claude already turned down.
+    const done = new Set(unique.map((c) => c.full));
+    const extra = more.flatMap((list) => list.filter((c) => !done.has(c.full) && done.add(c.full)).slice(0, 8));
+    console.log(`Foto zoeken, tweede ronde: ${more[0].length} van Openverse, ${more[1].length} van Wikimedia Commons (${local.join(" | ")})`);
+    pick = await choosePhoto(client, dish, extra, left);
+  }
+  if (!pick) return null;
+
+  // 3. The bigger version of the chosen photo; the preview will do if that fails.
+  const big = pick.c.full !== pick.c.preview && left() > 2_000 ? await fetchImage(pick.c.full, Math.min(8_000, left()), 2 * 1024 * 1024) : null;
+  const img = big ?? pick.img;
+  console.log(`Foto gekozen: ${pick.c.source}, ${pick.c.credit}, ${pick.c.link}`);
+  return { ...img, credit: pick.c.credit, link: pick.c.link, source: pick.c.source };
+}
+
+/** Lets Claude look at the candidates. Returns the photo that really shows this dish, or null. */
+async function choosePhoto(
+  client: Anthropic,
+  dish: Dish,
+  unique: Candidate[],
+  left: () => number,
+): Promise<{ c: Candidate; img: { type: ImageType; data: string } } | null> {
   if (!unique.length) return null;
   if (left() < 8_000) {
     console.log("Foto zoeken: te weinig tijd over om de foto's te keuren");
     return null;
   }
 
-  // 2. Small previews, so Claude can look at them all at once.
+  // Small previews, so Claude can look at them all at once.
   const previews = await Promise.all(unique.map((c) => fetchImage(c.preview, Math.min(6_000, left() - 6_000), 1.5 * 1024 * 1024)));
   const shown = unique.map((c, i) => ({ c, img: previews[i] })).filter((x) => x.img) as { c: Candidate; img: { type: ImageType; data: string } }[];
   if (!shown.length) {
@@ -241,9 +327,9 @@ async function stockPhoto(client: Anthropic, dish: Dish): Promise<StockPhoto | n
     return null;
   }
 
-  // 3. Claude picks the photo that really shows this dish, or none. It first says of each photo what fills it:
-  //    without that it once took a dish of rolls with a small bowl of black tapenade for a red tapenade, and turned
-  //    down eight photos of minestrone at once although three were good.
+  // Claude picks the photo that really shows this dish, or none. It first says of each photo what fills it:
+  // without that it once took a dish of rolls with a small bowl of black tapenade for a red tapenade, and turned
+  // down eight photos of minestrone at once although three were good.
   const check = await logged("foto kiezen", client.messages.create(
     {
       model: MODEL,
@@ -310,13 +396,7 @@ async function stockPhoto(client: Anthropic, dish: Dish): Promise<StockPhoto | n
     `Fotocheck "${dish.name_en}" (${dish.looks}), keuze ${choice}${choice && !pick ? " (afgekeurd)" : ""}:\n` +
       judged.map((j) => `${j.photo}. ${j.shows} (vult het beeld: ${j.fills ? "ja" : "nee"}, past: ${j.matches ? "ja" : "nee"}) ${shown[j.photo - 1]?.c.link ?? ""}`).join("\n"),
   );
-  if (!pick) return null;
-
-  // 4. The bigger version of the chosen photo; the preview will do if that fails.
-  const big = left() > 2_000 ? await fetchImage(pick.c.full, Math.min(8_000, left()), 2 * 1024 * 1024) : null;
-  const img = big ?? pick.img;
-  console.log(`Foto gekozen: ${pick.c.source}, ${pick.c.credit}, ${pick.c.link}`);
-  return { ...img, credit: pick.c.credit, link: pick.c.link, source: pick.c.source };
+  return pick ?? null;
 }
 
 /**
