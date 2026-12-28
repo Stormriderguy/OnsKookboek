@@ -19,6 +19,16 @@ function weighed(l: Line): number | null {
   return Number.isFinite(g) && g > 0 ? g : null;
 }
 
+/** Units that measure something ready to use: "5 dl bouillon" is not 500 g of stock cubes. */
+const READY = new Set(["ml", "dl", "l", "kopje"]);
+
+/** NEVO products that are dissolved first: "Bouillonblokje", "Juspoeder", "Gelatine" (not "Bouillon v blokje bereid"). */
+const DRY = /^\S*(poeder|blokje)(\s|$)|^gelatine/i;
+
+/** True when this product is the dry form of what the line means. "1 dl cacao" and "1 dl melkpoeder" do mean the powder. */
+const dryByMistake = (l: Line, product: string) =>
+  READY.has(l.unit.trim().toLowerCase()) && DRY.test(product) && !/poeder|cacao/i.test(l.name);
+
 /** Claude's answer as JSON. Throws when it was cut off or declined, so that is never saved as "no product fits". */
 function json<T>(response: Anthropic.Message): T {
   const text = response.content.find((b) => b.type === "text")?.text;
@@ -75,13 +85,13 @@ export async function linkIngredients(client: Anthropic, db: SupabaseClient, lin
 
   // 2. Candidates from NEVO for each line.
   const candidates: NevoFood[][] = await Promise.all(
-    lines.map(async (_, i) => {
+    lines.map(async (line, i) => {
       const words = (asked[i]?.zoek ?? []).filter((w) => typeof w === "string" && w.trim()).slice(0, 3);
       const found = new Map<number, NevoFood>();
       for (const w of words) {
         const { data, error } = await db.rpc("nevo_zoek", { term: w.trim(), aantal: 6 });
         if (error) throw new Error(`NEVO doorzoeken mislukt: ${error.message}`); // otherwise it is saved as "no product fits"
-        for (const f of (data as NevoFood[] | null) ?? []) if (found.size < 10) found.set(f.code, f);
+        for (const f of (data as NevoFood[] | null) ?? []) if (found.size < 10 && !dryByMistake(line, f.naam)) found.set(f.code, f);
       }
       return [...found.values()];
     }),
@@ -115,7 +125,7 @@ export async function linkIngredients(client: Anthropic, db: SupabaseClient, lin
       {
         role: "user",
         content:
-          `Kies per ingrediënt het NEVO-product dat er het best bij past, uit de opties eronder. Kies het product zoals het in het recept gebruikt wordt (rauw of al bereid). Past geen enkele optie redelijk, kies dan 0.\n\n${options}\n\n` +
+          `Kies per ingrediënt het NEVO-product dat er het best bij past, uit de opties eronder. Kies het product zoals het in het recept gebruikt wordt (rauw of al bereid). Is het ingrediënt al aangemaakt, zoals een scheut bouillon of 100 g aspic, kies dan het bereide product en niet het droge product waar het van gemaakt wordt (blokje, poeder, gelatine). Past geen enkele optie redelijk, kies dan 0.\n\n${options}\n\n` +
           `Geef codes: een lijst met ${lines.length} getallen (de gekozen code of 0), in dezelfde volgorde.`,
       },
     ],
