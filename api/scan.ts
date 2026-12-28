@@ -97,7 +97,7 @@ Regels:
   - kinds (soort gerecht): ${KINDS.join(", ")}. Meestal 1.
   - mains (hoofdingrediënt): ${MAINS.join(", ")}. Kies Vlees, Kip, Vis of Schaaldieren als dat het hoofdbestanddeel is. Kies Vegetarisch als er geen vlees, kip, vis of schaaldieren in zit, en daarnaast Veganistisch als er ook geen ei, zuivel, honing of andere dierlijke producten in zitten. Kies Ei alleen als ei het hoofdbestanddeel is (zoals een omelet).
 - dish_photo: staat er op een foto een afbeelding van het klaargemaakte gerecht (het eten zelf, bijvoorbeeld de foto naast de tekst in een kookboek, of een foto van het bord)? Geef dan photo = het nummer van die foto (1 voor de eerste) en de randen van alleen die afbeelding van het eten, in hele pixels van die foto: left en right gemeten vanaf de linkerrand, top en bottom vanaf de bovenrand. Neem geen tekst, kantlijn of tafel mee als dat kan. Kies bij meer afbeeldingen de grootste. Is er geen afbeelding van het gerecht, of is het eten maar half of als smal randje te zien (bijvoorbeeld de rand van de volgende pagina), geef dan photo 0 en alle randen 0.
-- dish: zoek uit welk gerecht dit eigenlijk is, aan de hand van de naam, de ingrediënten en de bereiding. Bedenk ook onder welke namen hetzelfde of een vergelijkbaar gerecht in andere landen bekend is: veel gerechten hebben in Engeland, Australië, Amerika, Duitsland of Frankrijk een eigen, bekende naam, en een regionale of oudere naam in het eigen land. name_en: de naam waaronder Engelstaligen dit gerecht kennen (de echte, gangbare naam als die er is, niet een vertaling of omschrijving). search_terms: 4 korte zoektermen van 2 of hooguit 3 woorden om een foto van precies dit gerecht te vinden in een fotobank, de meest precieze eerst: eerst de bekende namen van het gerecht in andere landen (in die taal, bijvoorbeeld Engels of Duits), daarna een korte Engelse omschrijving van het eten zoals "potato gratin". Fotobanken vinden niets bij lange zoektermen. Geen merknamen. names_local: de gewone naam van ditzelfde gerecht in het Duits, Nederlands en Frans, in die volgorde, elk 1 of 2 woorden, zoals mensen het bij hun eigen foto zetten: bij kruidenboter "Kräuterbutter", "kruidenboter" en "beurre persillé". looks: in één Engelse zin hoe het klaargemaakte gerecht eruitziet (vorm, kleur, hoe het wordt opgediend), met de kleur die bij deze ingrediënten hoort: tapenade van vooral zongedroogde tomaten is rood, niet zwart.`;
+- dish: zoek uit welk gerecht dit eigenlijk is, aan de hand van de naam, de ingrediënten en de bereiding. Bedenk ook onder welke namen hetzelfde of een vergelijkbaar gerecht in andere landen bekend is: veel gerechten hebben in Engeland, Australië, Amerika, Duitsland of Frankrijk een eigen, bekende naam, en een regionale of oudere naam in het eigen land. name_en: de naam waaronder Engelstaligen dit gerecht kennen (de echte, gangbare naam als die er is, niet een vertaling of omschrijving). search_terms: 4 korte zoektermen van 2 of hooguit 3 woorden om een foto van precies dit gerecht te vinden in een fotobank, de meest precieze eerst: eerst de bekende namen van het gerecht in andere landen (in die taal, bijvoorbeeld Engels of Duits), daarna een korte Engelse omschrijving van het eten zoals "potato gratin". Fotobanken vinden niets bij lange zoektermen. Geen merknamen. names_local: de gewone naam van ditzelfde gerecht in het Duits, Nederlands en Frans, in die volgorde, elk 1 of 2 woorden, zoals mensen het bij hun eigen foto zetten: bij kruidenboter "Kräuterbutter", "kruidenboter" en "beurre persillé". Is het een eigen variant, neem dan de naam van het gewone gerecht: bij een salade met gerookte kip en mango "Hähnchensalat", "kipsalade" en "salade de poulet". looks: in één Engelse zin hoe het klaargemaakte gerecht eruitziet (vorm, kleur, hoe het wordt opgediend), met de kleur die bij deze ingrediënten hoort: tapenade van vooral zongedroogde tomaten is rood, niet zwart.`;
 
 const MORE_PAGES = `Er zijn meerdere foto's. Samen vormen ze één recept, bijvoorbeeld pagina 1 en 2, of een foto van de ingrediënten en een van de bereiding. Geef één recept terug:
 - Neem elk ingrediënt maar één keer op, ook als het op meer foto's te zien is.
@@ -249,28 +249,32 @@ async function stockPhoto(client: Anthropic, dish: Dish): Promise<StockPhoto | n
   const settle = async (jobs: Promise<Candidate[]>[]) => {
     const results = await Promise.allSettled(jobs);
     for (const r of results) if (r.status === "rejected") console.error("Fotobank:", String(r.reason));
-    return { photos: results.flatMap((r) => (r.status === "fulfilled" ? r.value : [])), answered: results.some((r) => r.status === "fulfilled") };
+    return { lists: results.map((r) => (r.status === "fulfilled" ? r.value : [])), answered: results.some((r) => r.status === "fulfilled") };
   };
+  // The first photo of each search term, then the second of each, and so on: otherwise the first term takes all the
+  // places ("smoked chicken salad" gave six photos of steak and snack boards, and those of "chicken salad" were never looked at).
+  const inTurn = (lists: Candidate[][]) =>
+    Array.from({ length: Math.max(0, ...lists.map((l) => l.length)) }, (_, i) => lists.flatMap((l) => l[i] ?? [])).flat();
   const pexKey = process.env.PEXELS_API_KEY;
   const reserves = settle(pexKey ? terms.slice(0, 8).map((t) => pexels(pexKey, t, 8_000)) : []);
-  let found: Candidate[] = [];
+  const lists: Candidate[][] = [];
   let answers = true;
   const asked = new Set<string>();
-  for (let i = 0; i < terms.length && found.length < 6 && left() > 20_000; i += 3) {
+  for (let i = 0; i < terms.length && lists.flat().length < 6 && left() > 20_000; i += 3) {
     const now = terms.slice(i, i + 3);
     now.forEach((t) => asked.add(t));
     const round = await settle(now.map((t) => openverse(t, 6_000)));
-    found = found.concat(round.photos);
+    lists.push(...round.lists);
     if (!round.answered) {
       console.log("Openverse geeft geen antwoord");
       answers = false;
       break;
     }
   }
-  const fromOpenverse = found.length;
-  found = found.concat((await reserves).photos);
+  const fromOpenverse = lists.flat().length;
+  const found = [...inTurn(lists), ...inTurn((await reserves).lists)];
   const seen = new Set<string>();
-  const unique = found.filter((c) => !seen.has(c.full) && seen.add(c.full)).slice(0, 8);
+  const unique = found.filter((c) => !seen.has(c.full) && seen.add(c.full)).slice(0, 12);
   console.log(`Foto zoeken: ${fromOpenverse} van Openverse, ${found.length - fromOpenverse} van Pexels (${terms.join(" | ")})`);
   let pick = await choosePhoto(client, dish, unique, left);
 
@@ -279,14 +283,12 @@ async function stockPhoto(client: Anthropic, dish: Dish): Promise<StockPhoto | n
   const local = [...new Set(clean(dish.names_local ?? []))].filter((t) => t.length >= 4).slice(0, 3);
   if (!pick && local.length && left() > 15_000) {
     const fresh = answers ? local.filter((t) => !asked.has(t)) : [];
-    const perName = async (names: string[], search: (t: string) => Promise<Candidate[]>, atOnce: boolean) => {
-      const lists: Candidate[][] = [];
-      if (atOnce) lists.push(...(await Promise.all(names.map(async (t) => (await settle([search(t)])).photos))));
-      else for (const t of names) if (left() > 12_000) lists.push((await settle([search(t)])).photos);
-      // The first of each name, then the second of each name, and so on, so every name gets its turn.
-      return Array.from({ length: Math.max(0, ...lists.map((l) => l.length)) }, (_, i) => lists.flatMap((l) => l[i] ?? [])).flat();
+    const fromCommons = async () => {
+      const each: Candidate[][] = [];
+      for (const t of local) if (left() > 12_000) each.push(...(await settle([commons(t, 4_000)])).lists);
+      return each;
     };
-    const more = await Promise.all([perName(fresh, (t) => openverse(t, 5_000, 12), true), perName(local, (t) => commons(t, 4_000), false)]);
+    const more = (await Promise.all([settle(fresh.map((t) => openverse(t, 5_000, 12))).then((r) => r.lists), fromCommons()])).map(inTurn);
     // Not the photos Claude already turned down.
     const done = new Set(unique.map((c) => c.full));
     const extra = more.flatMap((list) => list.filter((c) => !done.has(c.full) && done.add(c.full)).slice(0, 8));
@@ -333,7 +335,7 @@ async function choosePhoto(
   const check = await logged("foto kiezen", client.messages.create(
     {
       model: MODEL,
-      max_tokens: 4000,
+      max_tokens: 6000,
       output_config: {
         effort: "low",
         format: {
@@ -372,8 +374,8 @@ async function choosePhoto(
                 "Welke foto is geschikt als foto bij dit recept? Beoordeel in photos eerst elke foto apart:\n" +
                 "- photo: het nummer van de foto.\n" +
                 "- shows: in hooguit 12 woorden wat het grootste deel van het beeld vult en welke kleur dat heeft.\n" +
-                "- fills: true als dit gerecht zelf het grootste deel van het beeld vult. Staat het er klein bij, bijvoorbeeld in een bakje naast ander eten, dan false. Een smeersel of saus op brood, toast of het bord telt wel als het gerecht zelf.\n" +
-                "- matches: true als het herkenbaar hetzelfde gerecht is, in ongeveer dezelfde kleur. Kleine verschillen mogen, zoals andere groenten in een soep, een andere garnering of ander servies. Een duidelijk andere variant is false, zoals zwarte olijventapenade bij een rode tapenade.\n\n" +
+                "- fills: true als dit gerecht zelf is wat je bij shows noemt. Ligt het klein op of naast ander eten, dan false: een biefstuk met een klontje kruidenboter is een foto van biefstuk, niet van kruidenboter. Een smeersel op brood of toast telt wel als het gerecht zelf.\n" +
+                "- matches: true als het herkenbaar hetzelfde gerecht is, in ongeveer dezelfde kleur. Kleine verschillen mogen, zoals andere groenten in een soep, andere groenten of ander fruit in een salade met kip, een andere garnering of ander servies. Een duidelijk andere variant is false, zoals zwarte olijventapenade bij een rode tapenade.\n\n" +
                 "Geef daarna choice = het nummer van de beste foto waarbij fills en matches allebei true zijn. " +
                 "Kies geen foto met mensen, gebouwen, grote tekst, logo's of verpakkingen, en geen onscherpe of donkere foto. " +
                 "Past er geen, geef dan 0.",
@@ -568,7 +570,7 @@ async function suggestSteps(client: Anthropic, r: Read): Promise<string[]> {
             (r.servings ? `Aantal personen: ${r.servings}\n` : "") +
             `Ingrediënten:\n${lines.join("\n")}\n\n` +
             "Geef steps: 2 tot 8 korte stappen in het Nederlands, in de gebiedende wijs en zonder nummers. " +
-            "Gebruik alle ingrediënten uit de lijst en voeg er geen toe, behalve water. De lijst komt van een foto en kan een leesfout bevatten: past een hoeveelheid niet bij dit gerecht (zoals 2 liter water bij kruidenboter), bedenk er dan geen stap voor, maar noem dat ingrediënt zonder hoeveelheid. Noem een oventemperatuur of tijd waar de kok die nodig heeft, en laat vlees, kip, vis en ei goed gaar worden. " +
+            "Gebruik alle ingrediënten uit de lijst en voeg er geen toe, behalve water. De lijst komt van een foto en kan een leesfout bevatten: past een hoeveelheid niet bij dit gerecht (zoals 2 liter water bij kruidenboter), laat dat ingrediënt dan weg uit de stappen en schrijf er niets over. Noem een oventemperatuur of tijd waar de kok die nodig heeft, en laat vlees, kip, vis en ei goed gaar worden. " +
             "Kun je uit de naam en de ingrediënten niet opmaken wat er gemaakt wordt, geef dan een lege lijst.",
         },
       ],
