@@ -2,19 +2,17 @@
 // een lid kan het ook meteen laten doen met de knop in de app. Terugzetten: npm run herstel (scripts/herstel.mjs).
 //
 // In de bucket kookboek-backup in Supabase (niet openbaar) komen:
-//   kookboek-2026-12-28-0430.json   alle recepten van dat moment, met de voedingswaarden en de fotokeuzes
-//   fotos/…                         elke foto één keer, ook als hij later uit het kookboek verdwijnt
-// Na 12 weken gaat een back-up weg, en daarna ook de foto's die in geen enkele back-up meer staan.
+//   kookboek.json   alle recepten, met de voedingswaarden en de fotokeuzes
+//   fotos/…         de foto's van die recepten
+// Er is er altijd maar één: de nieuwe back-up overschrijft de vorige (keuze van de eigenaar, 28 december 2026).
 //
 // Nodig in Vercel: SUPABASE_SECRET_KEY en CRON_SECRET (zie _lib/supabase.ts).
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { BUCKET_BACKUP, PHOTOS, photosIn, readBook, type Backup } from "./_lib/backup.js";
+import { BACKUP_FILE, BUCKET_BACKUP, PHOTOS, photosIn, readBook } from "./_lib/backup.js";
 import { adminClient, fromCron, inBatches, json, memberToken } from "./_lib/supabase.js";
 
 const BUCKET_PHOTOS = "recipe-photos";
 const MIN_MINUTES_BETWEEN = 10; // a member can ask for a backup at most this often
-const KEEP_DAYS = 12 * 7;
-const KEEP_AT_LEAST = 4; // also when they are older, e.g. after a long time without backups
 
 /** Vercel's weekly job: it sends CRON_SECRET along. */
 export async function GET(request: Request): Promise<Response> {
@@ -27,8 +25,7 @@ export async function POST(request: Request): Promise<Response> {
   if (!(await memberToken(request))) return json(401, { error: "niet_ingelogd" });
   const admin = adminClient();
   if (!admin) return json(503, { error: "niet_ingesteld" });
-  const last = (await backups(admin).catch(() => []))[0];
-  if (last && Date.now() - last.made < MIN_MINUTES_BETWEEN * 60_000) return json(200, { ok: true, missed: 0, fresh: false });
+  if (Date.now() - (await lastMade(admin).catch(() => 0)) < MIN_MINUTES_BETWEEN * 60_000) return json(200, { ok: true, missed: 0, fresh: false });
   return run();
 }
 
@@ -42,21 +39,27 @@ async function run(): Promise<Response> {
   try {
     // The recipes first: they matter most, and photos that don't make it in time follow next week.
     const book = await readBook(admin);
-    const name = `kookboek-${stamp(new Date())}.json`;
-    await save(admin, name, JSON.stringify(book), "application/json");
+    // The only backup is never replaced by nothing: an empty cookbook is exactly when it is needed.
+    if (!book.recepten.length) {
+      console.error("Back-up overgeslagen: er staan geen recepten in het kookboek. De vorige back-up blijft staan.");
+      return json(503, { error: "leeg" });
+    }
+    await save(admin, BACKUP_FILE, JSON.stringify(book), "application/json");
 
     const kept = new Set(await photosKept(admin));
     const wanted = photosIn(book);
     const added = await inBatches(wanted.filter((p) => !kept.has(p)), 6, (path) => copyPhoto(admin, path));
     const missed = added.filter((ok) => !ok).length;
 
-    // Cleaning up is no reason to call the backup failed.
-    const removed = await cleanUp(admin, [...kept].filter((p) => !wanted.includes(p))).catch((e) => {
+    // What isn't in the cookbook any more goes from the backup too. If that fails, the backup itself is still good.
+    const others = (await list(admin, "")).filter((f) => f.id && f.name !== BACKUP_FILE).map((f) => f.name);
+    const unused = [...kept].filter((p) => !wanted.includes(p)).map((p) => PHOTOS + p);
+    const removed = await remove(admin, [...others, ...unused]).catch((e) => {
       console.error("Back-up: opruimen mislukt:", String(e));
       return 0;
     });
     console.log(
-      `Back-up klaar: ${name}, ${book.recepten.length} recepten, ${added.length - missed} nieuwe foto's, ${missed} foto's mislukt, ` +
+      `Back-up klaar: ${book.recepten.length} recepten, ${added.length - missed} nieuwe foto's, ${missed} foto's mislukt, ` +
         `${removed} bestanden opgeruimd, ${Date.now() - started} ms`,
     );
     return json(200, { ok: true, missed, fresh: true });
@@ -66,13 +69,9 @@ async function run(): Promise<Response> {
   }
 }
 
-/** "2026-12-28-0430", in Dutch time. */
-function stamp(d: Date): string {
-  return d.toLocaleString("sv-SE", { timeZone: "Europe/Amsterdam" }).slice(0, 16).replace(" ", "-").replace(":", "");
-}
-
 async function save(admin: SupabaseClient, path: string, body: string | Buffer, contentType: string) {
-  const { error } = await admin.storage.from(BUCKET_BACKUP).upload(path, body, { contentType, upsert: true });
+  // No caching: kookboek.json keeps its name, and restoring must never get last week's.
+  const { error } = await admin.storage.from(BUCKET_BACKUP).upload(path, body, { contentType, cacheControl: "0", upsert: true });
   if (error) throw new Error(`${path} opslaan: ${error.message}`);
 }
 
@@ -88,10 +87,9 @@ async function copyPhoto(admin: SupabaseClient, path: string): Promise<boolean> 
   }
 }
 
-/** The backups in the bucket, newest first. */
-async function backups(admin: SupabaseClient): Promise<{ name: string; made: number }[]> {
-  const files = (await list(admin, "")).filter((f) => f.id && /^kookboek-.*\.json$/.test(f.name));
-  return files.map((f) => ({ name: f.name, made: Date.parse(f.created_at ?? "") || 0 })).sort((a, b) => b.made - a.made);
+/** When the backup was last made. */
+async function lastMade(admin: SupabaseClient): Promise<number> {
+  return Date.parse((await list(admin, "")).find((f) => f.name === BACKUP_FILE)?.updated_at ?? "") || 0;
 }
 
 /** The photos in the bucket, as paths in recipe-photos (every member has a folder there). */
@@ -112,25 +110,6 @@ async function list(admin: SupabaseClient, folder: string) {
     all.push(...data);
     if (data.length < 1000) return all;
   }
-}
-
-/**
- * Removes backups older than 12 weeks and then, from `unused` (photos that are no longer in the cookbook),
- * the ones that aren't in any other backup either. Returns how many files went.
- */
-async function cleanUp(admin: SupabaseClient, unused: string[]): Promise<number> {
-  const all = await backups(admin);
-  const old = all.filter((b, i) => i >= KEEP_AT_LEAST && b.made < Date.now() - KEEP_DAYS * 86_400_000);
-  const gone = await remove(admin, old.map((b) => b.name));
-  if (!unused.length) return gone;
-
-  const needed = new Set<string>();
-  for (const b of all.filter((x) => !old.includes(x))) {
-    const { data, error } = await admin.storage.from(BUCKET_BACKUP).download(b.name);
-    if (error) throw new Error(`${b.name} lezen: ${error.message}`);
-    photosIn(JSON.parse(await data.text()) as Backup).forEach((p) => needed.add(p));
-  }
-  return gone + (await remove(admin, unused.filter((p) => !needed.has(p)).map((p) => PHOTOS + p)));
 }
 
 async function remove(admin: SupabaseClient, paths: string[]): Promise<number> {

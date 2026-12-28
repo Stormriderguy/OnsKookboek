@@ -1,5 +1,5 @@
 // Back-up: when the weekly one (api/backup.ts) was last made, having it made now, and a zip of the whole cookbook to keep yourself.
-import { BUCKET_BACKUP, PHOTOS, photosIn, readBook } from "../api/_lib/backup";
+import { BACKUP_FILE, BUCKET_BACKUP, PHOTOS, photosIn, readBook } from "../api/_lib/backup";
 import { saveFile } from "./pdf";
 import { BUCKET, supabase } from "./supabase";
 
@@ -17,11 +17,8 @@ Je ziet dan eerst welke recepten er in het kookboek ontbreken, en kiest zelf wat
 
 /** When the last backup in Supabase was made, or null if there is none yet. */
 export async function lastBackup(): Promise<Date | null> {
-  const { data } =
-    (await supabase?.storage
-      .from(BUCKET_BACKUP)
-      .list("", { search: "kookboek-", limit: 1, sortBy: { column: "created_at", order: "desc" } })) ?? {};
-  const when = data?.[0]?.created_at;
+  const { data } = (await supabase?.storage.from(BUCKET_BACKUP).list("", { search: BACKUP_FILE, limit: 1 })) ?? {};
+  const when = data?.find((f) => f.name === BACKUP_FILE)?.updated_at;
   return when ? new Date(when) : null;
 }
 
