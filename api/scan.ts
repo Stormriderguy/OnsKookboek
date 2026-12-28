@@ -242,7 +242,8 @@ async function stockPhoto(client: Anthropic, dish: Dish): Promise<StockPhoto | n
   }
 
   // 3. Claude picks the photo that really shows this dish, or none. It first says of each photo what fills it:
-  //    without that it once took a dish of rolls with a small bowl of black tapenade for a red tapenade.
+  //    without that it once took a dish of rolls with a small bowl of black tapenade for a red tapenade, and turned
+  //    down eight photos of minestrone at once although three were good.
   const check = await logged("foto kiezen", client.messages.create(
     {
       model: MODEL,
@@ -286,10 +287,10 @@ async function stockPhoto(client: Anthropic, dish: Dish): Promise<StockPhoto | n
                 "- photo: het nummer van de foto.\n" +
                 "- shows: in hooguit 12 woorden wat het grootste deel van het beeld vult en welke kleur dat heeft.\n" +
                 "- fills: true als dit gerecht zelf het grootste deel van het beeld vult. Staat het er klein bij, bijvoorbeeld in een bakje naast ander eten, dan false. Een smeersel of saus op brood, toast of het bord telt wel als het gerecht zelf.\n" +
-                "- matches: true als de kleur en de zichtbare ingrediënten passen bij hoe het gerecht eruitziet. Hetzelfde soort gerecht in een andere kleur of met een ander hoofdingrediënt is false.\n\n" +
+                "- matches: true als het herkenbaar hetzelfde gerecht is, in ongeveer dezelfde kleur. Kleine verschillen mogen, zoals andere groenten in een soep, een andere garnering of ander servies. Een duidelijk andere variant is false, zoals zwarte olijventapenade bij een rode tapenade.\n\n" +
                 "Geef daarna choice = het nummer van de beste foto waarbij fills en matches allebei true zijn. " +
                 "Kies geen foto met mensen, gebouwen, grote tekst, logo's of verpakkingen, en geen onscherpe of donkere foto. " +
-                "Past er geen, of twijfel je, geef dan 0.",
+                "Past er geen, geef dan 0.",
             },
           ],
         },
@@ -487,7 +488,7 @@ async function suggestSteps(client: Anthropic, r: Read): Promise<string[]> {
             (r.servings ? `Aantal personen: ${r.servings}\n` : "") +
             `Ingrediënten:\n${lines.join("\n")}\n\n` +
             "Geef steps: 2 tot 8 korte stappen in het Nederlands, in de gebiedende wijs en zonder nummers. " +
-            "Gebruik alle ingrediënten uit de lijst en voeg er geen toe, behalve water. Noem een oventemperatuur of tijd waar de kok die nodig heeft, en laat vlees, kip, vis en ei goed gaar worden. " +
+            "Gebruik alle ingrediënten uit de lijst en voeg er geen toe, behalve water. De lijst komt van een foto en kan een leesfout bevatten: past een hoeveelheid niet bij dit gerecht (zoals 2 liter water bij kruidenboter), bedenk er dan geen stap voor, maar noem dat ingrediënt zonder hoeveelheid. Noem een oventemperatuur of tijd waar de kok die nodig heeft, en laat vlees, kip, vis en ei goed gaar worden. " +
             "Kun je uit de naam en de ingrediënten niet opmaken wat er gemaakt wordt, geef dan een lege lijst.",
         },
       ],
