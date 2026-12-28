@@ -1,5 +1,8 @@
 import { KINDS, MAINS, MEALS, TASTES, type Ingredient } from "./types";
 
+/** A photo from a free photo bank (Pixabay, Openverse, Wikimedia Commons or Pexels) that may go with the recipe. */
+export type StockPhoto = { type: string; data: string; credit: string; link: string; source: string; shows: string };
+
 /** What could be read from a recipe photo. Anything not found stays empty. */
 export type ParsedRecipe = {
   title: string;
@@ -17,8 +20,8 @@ export type ParsedRecipe = {
   mains: string[];
   /** Where a picture of the finished dish is: which photo (0 = first) and its edges as fractions (0-1). */
   dishPhoto: { index: number; left: number; top: number; right: number; bottom: number } | null;
-  /** A matching photo from a free photo bank (Pixabay, Openverse, Wikimedia Commons or Pexels, base64), found when the recipe had no photo yet. */
-  stockPhoto: { type: string; data: string; credit: string; link: string; source: string } | null;
+  /** Matching photos to choose one from, best first (base64), found when the recipe had no photo yet. */
+  stockPhotos: StockPhoto[];
 };
 
 const UNITS: [RegExp, string][] = [
@@ -28,8 +31,8 @@ const UNITS: [RegExp, string][] = [
   [/^(cl|centiliter)\.?$/i, "cl"],
   [/^(dl|deciliter)\.?$/i, "dl"],
   [/^(l|ltr|liter)\.?$/i, "l"],
-  [/^(el|eetl|eetlepel|eetlepels)\.?$/i, "el"],
-  [/^(tl|thl|theel|theelepel|theelepels)\.?$/i, "tl"],
+  [/^(el|eetl|eetlepel|eetlepels|lepel|lepels)\.?$/i, "el"],
+  [/^(tl|thl|theel|theelepel|theelepels|lepeltje|lepeltjes)\.?$/i, "tl"],
   [/^(snufje|snuf|snufjes|mespunt|mespuntje)$/i, "snufje"],
   [/^(stuk|stuks|st|stuk\(s\))\.?$/i, "stuk(s)"],
   [/^(teen|teentje|teentjes|tenen)$/i, "teen"],
@@ -127,12 +130,12 @@ function fromList(v: unknown, list: readonly string[]): string[] {
   return list.filter((w) => got.has(w.toLowerCase()));
 }
 
-function stockPhotoOf(v: unknown): ParsedRecipe["stockPhoto"] {
+function stockPhotoOf(v: unknown): StockPhoto[] {
   const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
-  if (typeof o.data !== "string" || !o.data || typeof o.type !== "string" || !o.type.startsWith("image/")) return null;
+  if (typeof o.data !== "string" || !o.data || typeof o.type !== "string" || !o.type.startsWith("image/")) return [];
   const link = /^https:\/\//.test(str(o.link)) ? str(o.link) : "";
   const source = ["Pixabay", "Openverse", "Wikimedia Commons", "Pexels"].includes(str(o.source)) ? str(o.source) : "een fotobank";
-  return { type: o.type, data: o.data, credit: str(o.credit), link, source };
+  return [{ type: o.type, data: o.data, credit: str(o.credit), link, source, shows: str(o.shows) }];
 }
 
 /** The steps without numbers in front ("1.", "Stap 2:") and without empty ones. */
@@ -174,7 +177,7 @@ export function normalizeParsed(raw: unknown): ParsedRecipe {
     kinds: fromList(r.kinds, KINDS),
     mains: fromList(r.mains, MAINS),
     dishPhoto: dishPhotoOf(r.dish_photo),
-    stockPhoto: stockPhotoOf(r.stock_photo),
+    stockPhotos: (Array.isArray(r.stock_photos) ? r.stock_photos : []).flatMap(stockPhotoOf),
     description: str(r.description).slice(0, 400),
     servings: int(r.servings, 99),
     minutes: int(r.minutes, 1440),

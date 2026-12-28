@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { MAX_SCAN_PHOTOS, ScanError, scanWithAI } from "../aiScan";
-import { mergeIngredients, mergeSteps, parsedAsText, type ParsedRecipe } from "../parseRecipe";
+import { mergeIngredients, mergeSteps, parsedAsText, type ParsedRecipe, type StockPhoto } from "../parseRecipe";
 import { BUCKET, supabase } from "../supabase";
 import { KINDS, MAINS, MEALS, TASTES, UNITS, type Recipe, type RecipeInput } from "../types";
 import { cropSmall, shrink } from "../util";
 import { CameraIcon, XIcon } from "./Icons";
 import { Photo } from "./Photo";
+import { PhotoChoice } from "./PhotoChoice";
 import { Sheet } from "./Sheet";
 
 type IngRow = { key: string; qty: string; unit: string; name: string };
@@ -98,8 +99,8 @@ export function RecipeEditor({ recipe: r, copyOf, uid, onCancel, onSaved }: Prop
     if (paths.length) await db.storage.from(BUCKET).remove(paths);
   }
 
-  /** Puts a photo in the bucket and adds it to this recipe's photos. */
-  async function uploadPhoto(blob: Blob, ext: string, first = false) {
+  /** Puts a photo in the bucket and adds it to this recipe's photos. Returns its path. */
+  async function uploadPhoto(blob: Blob, ext: string, first = false): Promise<string> {
     const path = `${uid}/${crypto.randomUUID()}.${ext}`;
     const { error } = await db.storage
       .from(BUCKET)
@@ -107,6 +108,7 @@ export function RecipeEditor({ recipe: r, copyOf, uid, onCancel, onSaved }: Prop
     if (error) throw error;
     uploadedNow.current.add(path);
     setPhotos((p) => (first ? [path, ...p] : [...p, path]));
+    return path;
   }
 
   async function addFiles(files: File[]) {
@@ -145,6 +147,12 @@ export function RecipeEditor({ recipe: r, copyOf, uid, onCancel, onSaved }: Prop
     }
     if (uploading) {
       setErr("Wacht tot de foto's klaar zijn met uploaden.");
+      return;
+    }
+    if (mustChoose) {
+      setErr('Kies eerst een foto bij het recept, of kies "Geen foto".');
+      choiceBox.current?.scrollIntoView({ block: "center" });
+      choiceBox.current?.querySelector("button")?.focus({ preventScroll: true });
       return;
     }
     setSaving(true);
@@ -219,38 +227,63 @@ export function RecipeEditor({ recipe: r, copyOf, uid, onCancel, onSaved }: Prop
     setPending([]);
   }
 
+  // Photos the scan function found on the internet. The user picks one, and only that one is uploaded.
+  const [options, setOptions] = useState<StockPhoto[]>([]);
+  const [chosen, setChosen] = useState<{ option: number; path: string } | null>(null);
+  const [noPhoto, setNoPhoto] = useState(false);
+  const choiceBox = useRef<HTMLDivElement>(null);
+  // Taken out again with the cross: then nothing is chosen any more.
+  const chosenNow = chosen && photos.includes(chosen.path) ? chosen : null;
+  const mustChoose = options.length > 0 && photos.length === 0 && !noPhoto;
+
+  async function choosePhoto(option: number | null) {
+    const old = chosenNow?.path;
+    setErr("");
+    if (option === null) {
+      setNoPhoto(true);
+      setChosen(null);
+      if (old) setPhotos((p) => p.filter((x) => x !== old));
+      return;
+    }
+    if (chosenNow?.option === option) return;
+    setUploading((n) => n + 1);
+    try {
+      const { type, data } = options[option];
+      const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+      const small = await cropSmall(new Blob([bytes], { type }), { left: 0, top: 0, right: 1, bottom: 1 });
+      if (!small) throw new Error("onbruikbaar");
+      const path = await uploadPhoto(small, small.type === "image/webp" ? "webp" : "jpg", true);
+      if (old) setPhotos((p) => p.filter((x) => x !== old));
+      setChosen({ option, path });
+      setNoPhoto(false);
+    } catch {
+      setErr("Deze foto toevoegen is niet gelukt. Probeer het opnieuw of kies een andere.");
+    } finally {
+      setUploading((n) => n - 1);
+    }
+  }
+
   /**
-   * Adds a photo of the dish to the recipe, as small as possible, and returns a line for the scan note.
-   * First choice: the picture of the dish on a scanned photo, cut out. Otherwise, if the recipe has no photo yet,
-   * the matching photo the scan function found on the internet (Pixabay, Openverse, Wikimedia Commons or Pexels).
+   * Adds the picture of the dish on a scanned photo to the recipe, cut out and as small as possible. Otherwise, if the
+   * recipe has no photo yet, shows the photos the scan function found, to choose one from. Returns a line for the scan note.
    */
   async function addDishPhoto(files: Blob[], p: ParsedRecipe): Promise<string> {
-    const add = async (small: Blob | null) => {
-      if (!small) return 0;
-      try {
-        await uploadPhoto(small, small.type === "image/webp" ? "webp" : "jpg", photos.length === 0);
-        return Math.max(1, Math.round(small.size / 1024));
-      } catch {
-        return 0;
-      }
-    };
-    const whole = { left: 0, top: 0, right: 1, bottom: 1 };
-
     const file = p.dishPhoto ? files[p.dishPhoto.index] : undefined;
     if (p.dishPhoto && file) {
       setScan((s) => ({ ...s, label: "Foto van het gerecht toevoegen…" }));
-      const kB = await add(await cropSmall(file, p.dishPhoto));
-      if (kB) return `De foto van het gerecht staat bij de foto's (${kB} kB); haal hem weg als hij niet goed is. `;
+      const small = await cropSmall(file, p.dishPhoto);
+      const added = small && (await uploadPhoto(small, small.type === "image/webp" ? "webp" : "jpg", photos.length === 0).catch(() => null));
+      if (added) {
+        setOptions([]);
+        return `De foto van het gerecht staat bij de foto's (${Math.max(1, Math.round(small.size / 1024))} kB); haal hem weg als hij niet goed is. `;
+      }
     }
 
-    if (p.stockPhoto && photos.length === 0) {
-      setScan((s) => ({ ...s, label: "Passende foto toevoegen…" }));
-      const bytes = Uint8Array.from(atob(p.stockPhoto.data), (c) => c.charCodeAt(0));
-      const kB = await add(await cropSmall(new Blob([bytes], { type: p.stockPhoto.type }), whole));
-      if (kB) {
-        const by = p.stockPhoto.credit ? ` van ${p.stockPhoto.credit}` : "";
-        return `Er stond geen foto van het gerecht bij, daarom is er een passende foto${by} via ${p.stockPhoto.source} toegevoegd (${kB} kB); haal hem weg als hij niet past. `;
-      }
+    if (p.stockPhotos.length && photos.length === 0) {
+      setOptions(p.stockPhotos);
+      setChosen(null);
+      setNoPhoto(false);
+      return "Er stond geen foto van het gerecht bij: kies hieronder zelf een passende foto. ";
     }
     return photos.length === 0 && uploading === 0 ? 'Er is nog geen foto van het gerecht; voeg er zelf een toe met "+ Foto toevoegen". ' : "";
   }
@@ -434,6 +467,9 @@ export function RecipeEditor({ recipe: r, copyOf, uid, onCancel, onSaved }: Prop
                 ? "Maak een foto van een recept op papier. Staat het op meer pagina's, dan kun je daarna nog een foto toevoegen."
                 : `Staat het recept op meer pagina's? Voeg dan met "+ Nog een foto" de volgende pagina toe (maximaal ${MAX_SCAN_PHOTOS}). Druk daarna op "Recept lezen". Wat al in het formulier staat, wordt niet dubbel toegevoegd.`}
             </span>
+          )}
+          {options.length > 0 && !scan.busy && (
+            <PhotoChoice ref={choiceBox} options={options} chosen={chosenNow?.option ?? null} none={noPhoto && !chosenNow} busy={uploading > 0} onChoose={choosePhoto} />
           )}
           {scan.text && !scan.busy && (
             <details className="scan-text">

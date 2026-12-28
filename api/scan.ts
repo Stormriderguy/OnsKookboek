@@ -12,6 +12,7 @@ const READ_MODEL = process.env.SCAN_READ_MODEL?.trim() || MODEL;
 const TRANSCRIBE_MODEL = process.env.SCAN_HANDWRITING_MODEL?.trim() || "claude-opus-5-5";
 const MAX_BYTES = 4.4 * 1024 * 1024; // Vercel accepteert tot 4,5 MB
 const MAX_PHOTOS = 4;
+const MAX_STOCK = 5; // passende foto's om uit te kiezen
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"] as const;
 type ImageType = (typeof IMAGE_TYPES)[number];
 
@@ -32,6 +33,7 @@ const pick = (list: string[]) => ({ type: "array", items: { type: "string", enum
 const SCHEMA = {
   type: "object",
   properties: {
+    handwritten: { type: "array", items: { type: "integer" } },
     meals: pick(MEALS),
     tastes: pick(TASTES),
     kinds: pick(KINDS),
@@ -74,13 +76,14 @@ const SCHEMA = {
       additionalProperties: false,
     },
   },
-  required: ["title", "description", "servings", "minutes", "ingredients", "steps", "meals", "tastes", "kinds", "mains", "dish", "dish_photo"],
+  required: ["handwritten", "title", "description", "servings", "minutes", "ingredients", "steps", "meals", "tastes", "kinds", "mains", "dish", "dish_photo"],
   additionalProperties: false,
 };
 
 const PROMPT = `Je krijgt een foto van een recept, bijvoorbeeld een pagina uit een kookboek. Lees de tekst en geef het recept terug als JSON.
 
 Regels:
+- handwritten: de nummers van de foto's (1 voor de eerste) waarop het recept of een deel ervan met de hand geschreven is, ook als alleen een paar hoeveelheden met de hand zijn verbeterd. Is alles gedrukt of getypt, geef dan een lege lijst.
 - Neem de tekst letterlijk over, in de taal van de foto. Verzin niets, vertaal niets en vul niets aan.
 - De foto kan gedraaid of scheef zijn (de tekst staat bijvoorbeeld op zijn kant). Lees de tekst in de juiste leesrichting.
 - Handgeschreven tekst: lees een onduidelijk woord als het woord dat in dit recept past, zoals een bestaand ingrediënt of een bestaande eenheid. Is een getal doorgestreept en verbeterd, neem dan het verbeterde getal.
@@ -117,16 +120,23 @@ function rpc(name: string, token: string) {
   });
 }
 
-type StockPhoto = { type: string; data: string; credit: string; link: string; source: string };
+/** A photo from a photo bank to offer with the recipe. shows: what is on it, in a few words. */
+type StockPhoto = { type: string; data: string; credit: string; link: string; source: string; shows: string };
 
 /** What the reading step found out about the dish, used to find and check a photo. */
 type Dish = { title: string; name_en: string; search_terms: string[]; names_local?: string[]; looks: string };
 
 /**
  * A photo that might show the dish: a small preview for checking, and the bigger picture to keep. The id is only for
- * photo banks that give the same photo a different address in each search.
+ * photo banks that give the same photo a different address in each search. maker: empty if unknown.
  */
-type Candidate = { id?: string; preview: string; full: string; credit: string; link: string; source: string };
+type Candidate = { id?: string; preview: string; full: string; maker: string; credit: string; link: string; source: string };
+
+/** A photo Claude looked at. fills: the dish itself is what you see; score: 0 (something else) to 3 (this dish). */
+type Judged = { c: Candidate; img: { type: ImageType; data: string }; shows: string; fills: boolean; score: number };
+
+/** Good enough to use as the photo of this dish. */
+const fits = (j: Judged) => j.fills && j.score >= 2;
 
 /** For filter: lets every photo through once, and the photos in done not at all. */
 function once(done: Candidate[] = []) {
@@ -163,6 +173,7 @@ async function openverse(term: string, ms: number, size = 6): Promise<Candidate[
     return {
       preview: h.thumbnail,
       full: h.url,
+      maker: h.creator ?? "",
       credit: h.creator ? `${h.creator} (${licence})` : licence,
       link: h.foreign_landing_url,
       source: "Openverse",
@@ -202,7 +213,7 @@ async function commons(term: string, ms: number): Promise<Candidate[]> {
       const licence = meta("LicenseShortName");
       const preview = info.thumburl ?? info.url;
       // The thumbnail (640 to 960 pixels wide) is big enough to keep: the app stores at most 900 pixels.
-      return [{ preview, full: preview, credit: [meta("Artist"), licence && `(${licence})`].filter(Boolean).join(" "), link: info.descriptionurl, source: "Wikimedia Commons" }];
+      return [{ preview, full: preview, maker: meta("Artist"), credit: [meta("Artist"), licence && `(${licence})`].filter(Boolean).join(" "), link: info.descriptionurl, source: "Wikimedia Commons" }];
     });
   }
 }
@@ -225,7 +236,7 @@ async function pixabay(key: string, term: string, lang: "nl" | "en", ms: number)
   if (!res.ok) throw new Error(`Pixabay gaf ${res.status}`);
   const found = (await res.json()) as { hits?: { id: number; pageURL: string; tags?: string; user: string; webformatURL: string; largeImageURL: string }[] };
   const photos = namedFirst(term, found.hits ?? [], (h) => h.tags).map((h) => ({
-    id: `pixabay ${h.id}`, preview: h.webformatURL, full: h.largeImageURL, credit: h.user, link: h.pageURL, source: "Pixabay",
+    id: `pixabay ${h.id}`, preview: h.webformatURL, full: h.largeImageURL, maker: h.user, credit: h.user, link: h.pageURL, source: "Pixabay",
   }));
   pixabayCache.set(id, { at: Date.now(), photos });
   return photos;
@@ -237,7 +248,7 @@ async function pexels(key: string, term: string, ms: number): Promise<Candidate[
   const res = await fetch(url, { headers: { Authorization: key }, signal: AbortSignal.timeout(ms) });
   if (!res.ok) throw new Error(`Pexels gaf ${res.status}`);
   const found = (await res.json()) as { photos?: { url: string; photographer: string; src: { medium: string; large: string } }[] };
-  return (found.photos ?? []).map((p) => ({ preview: p.src.medium, full: p.src.large, credit: p.photographer, link: p.url, source: "Pexels" }));
+  return (found.photos ?? []).map((p) => ({ preview: p.src.medium, full: p.src.large, maker: p.photographer, credit: p.photographer, link: p.url, source: "Pexels" }));
 }
 
 /** Fetches a picture as base64, or null if that doesn't work (in time). */
@@ -246,7 +257,10 @@ async function fetchImage(src: string, ms: number, maxBytes: number): Promise<{ 
     const res = await fetch(src, { headers: UA, signal: AbortSignal.timeout(ms) });
     if (!res.ok) return null;
     const type = (res.headers.get("content-type") ?? "image/jpeg").split(";")[0].trim().toLowerCase() as ImageType;
-    if (!IMAGE_TYPES.includes(type)) return null;
+    if (!IMAGE_TYPES.includes(type) || Number(res.headers.get("content-length")) > maxBytes) {
+      res.body?.cancel().catch(() => undefined);
+      return null;
+    }
     const bytes = Buffer.from(await res.arrayBuffer());
     return bytes.length && bytes.length <= maxBytes ? { type, data: bytes.toString("base64") } : null;
   } catch {
@@ -255,12 +269,13 @@ async function fetchImage(src: string, ms: number, maxBytes: number): Promise<{ 
 }
 
 /**
- * Finds a photo of the dish for a recipe without one. Collects a few candidates from Openverse (all over the
- * internet, Creative Commons) and, if they have a key, Pixabay and Pexels; then Claude looks at them and only a photo
- * that clearly shows this dish is used. If none does, there is one more round with the German, Dutch and French
- * name, in Openverse and Wikimedia Commons. No photo is better than a wrong one. At most about 35 seconds.
+ * Finds photos of the dish for a recipe without one, best first, for the user to choose one from. Collects candidates
+ * from Openverse (all over the internet, Creative Commons) and, if they have a key, Pixabay and Pexels; then Claude
+ * looks at them. If none clearly shows this dish, there is one more round with the German, Dutch and French name, in
+ * Openverse and Wikimedia Commons. At most about 35 seconds.
+ * count: how many at most. With 1 nobody chooses, so then only a photo that clearly shows this dish: none is better than a wrong one.
  */
-async function stockPhoto(client: Anthropic, dish: Dish): Promise<StockPhoto | null> {
+async function stockPhotos(client: Anthropic, dish: Dish, count: number): Promise<StockPhoto[]> {
   const deadline = Date.now() + 35_000;
   const left = () => deadline - Date.now();
   // Photo banks find little with long search terms ("no-bake chocolate fridge cake": nothing, "biscuit cake": a lot),
@@ -323,12 +338,12 @@ async function stockPhoto(client: Anthropic, dish: Dish): Promise<StockPhoto | n
     `Foto zoeken: ${fromPixabay.length} van Pixabay (${pixKey ? `${dutch} | ${english}` : "geen sleutel"}), ` +
       `${fromOpenverse} van Openverse, ${fromPexels.length} van Pexels (${terms.join(" | ")})`,
   );
-  let pick = await choosePhoto(client, dish, unique, left);
+  let judged = await judgePhotos(client, dish, unique, left);
 
   // 2. Nothing suitable: once more with the names people elsewhere give their own photos. "herb butter" only gave
   //    shrimps and potatoes with it, "Kräuterbutter" the butter itself. Commons is asked one name at a time, as it wants.
   const local = [...new Set(clean(dish.names_local ?? []))].filter((t) => t.length >= 4).slice(0, 3);
-  if (!pick && local.length && left() > 15_000) {
+  if (!judged.some(fits) && local.length && left() > 15_000) {
     const fresh = answers ? local.filter((t) => !asked.has(t)) : [];
     const fromCommons = async () => {
       const each: Candidate[][] = [];
@@ -340,28 +355,76 @@ async function stockPhoto(client: Anthropic, dish: Dish): Promise<StockPhoto | n
     const isNew = once(unique);
     const extra = more.flatMap((list) => list.filter(isNew).slice(0, 8));
     console.log(`Foto zoeken, tweede ronde: ${more[0].length} van Openverse, ${more[1].length} van Wikimedia Commons (${local.join(" | ")})`);
-    pick = await choosePhoto(client, dish, extra, left);
+    judged = [...(await judgePhotos(client, dish, extra, left)), ...judged];
   }
-  if (!pick) return null;
 
-  // 3. The bigger version of the chosen photo; the preview will do if that fails.
-  const big = pick.c.full !== pick.c.preview && left() > 2_000 ? await fetchImage(pick.c.full, Math.min(8_000, left()), 2 * 1024 * 1024) : null;
-  const img = big ?? pick.img;
-  console.log(`Foto gekozen: ${pick.c.source}, ${pick.c.credit}, ${pick.c.link}`);
-  return { ...img, credit: pick.c.credit, link: pick.c.link, source: pick.c.source };
+  // 3. The bigger version of the best photos; the preview will do if that fails.
+  //    A photo that turns out to be unusable makes room for the next one.
+  const best = count > 1 ? varied(judged) : judged.filter(fits);
+  const photos: StockPhoto[] = [];
+  while (photos.length < count && best.length) {
+    const ready = await Promise.all(
+      best.splice(0, count - photos.length).map(async (j) => {
+        const big = j.c.full !== j.c.preview && left() > 2_000 ? await fetchImage(j.c.full, Math.min(8_000, left()), 2 * 1024 * 1024) : null;
+        const img = (big && (await smaller(big))) ?? (await smaller(j.img));
+        return img && { ...img, credit: j.c.credit, link: j.c.link, source: j.c.source, shows: j.shows };
+      }),
+    );
+    photos.push(...ready.filter((p) => p !== null));
+  }
+  console.log(`Foto's om uit te kiezen: ${photos.length}${photos.map((p) => `\n${p.source}, ${p.credit}, ${p.link}`).join("")}`);
+  return photos;
 }
 
-/** Lets Claude look at the candidates. Returns the photo that really shows this dish, or null. */
-async function choosePhoto(
-  client: Anthropic,
-  dish: Dish,
-  unique: Candidate[],
-  left: () => number,
-): Promise<{ c: Candidate; img: { type: ImageType; data: string } } | null> {
-  if (!unique.length) return null;
+/**
+ * The photos to offer, best first: first the ones that clearly show this dish, then the ones that look like it, last
+ * the ones where it lies small next to other food. Within each group first one of every maker: photo banks have whole
+ * series of the same bowl of soup, and then there is nothing to choose.
+ */
+function varied(judged: Judged[]): Judged[] {
+  const group = (j: Judged) => (fits(j) ? 0 : j.fills ? 1 : 2);
+  const makers = new Set<string>();
+  return [0, 1, 2].flatMap((g) => {
+    const list = judged.filter((j) => j.score >= 1 && group(j) === g).sort((a, b) => b.score - a.score);
+    const again: Judged[] = [];
+    const first = list.filter((j) => {
+      const maker = `${j.c.source} ${j.c.maker}`;
+      const isNew = !j.c.maker || !makers.has(maker);
+      makers.add(maker);
+      if (!isNew) again.push(j);
+      return isNew;
+    });
+    return [...first, ...again];
+  });
+}
+
+/**
+ * At most 900 pixels, as the app stores it: five photos have to fit in one answer (Vercel sends at most 4.5 MB).
+ * Null if it can't be used as a recipe photo: a narrow strip or a tiny picture (same limits as cropSmall in src/util.ts).
+ */
+async function smaller(img: { type: ImageType; data: string }): Promise<{ type: ImageType; data: string } | null> {
+  try {
+    const { default: sharp } = await import("sharp");
+    const { data, info } = await sharp(Buffer.from(img.data, "base64"))
+      .rotate()
+      .resize(900, 900, { fit: "inside", withoutEnlargement: true })
+      .jpeg({ quality: 82 })
+      .toBuffer({ resolveWithObject: true });
+    const shape = info.width / info.height;
+    if (shape < 0.4 || shape > 2.5 || Math.max(info.width, info.height) < 250) return null;
+    return { type: "image/jpeg", data: data.toString("base64") };
+  } catch (e) {
+    console.error("Foto verkleinen mislukt:", e);
+    return null;
+  }
+}
+
+/** Lets Claude look at the candidates and give each a score. Returns them best first. */
+async function judgePhotos(client: Anthropic, dish: Dish, unique: Candidate[], left: () => number): Promise<Judged[]> {
+  if (!unique.length) return [];
   if (left() < 8_000) {
     console.log("Foto zoeken: te weinig tijd over om de foto's te keuren");
-    return null;
+    return [];
   }
 
   // Small previews, so Claude can look at them all at once.
@@ -369,14 +432,14 @@ async function choosePhoto(
   const shown = unique.map((c, i) => ({ c, img: previews[i] })).filter((x) => x.img) as { c: Candidate; img: { type: ImageType; data: string } }[];
   if (!shown.length) {
     console.log(`Foto zoeken: geen van de ${unique.length} voorbeelden kon worden opgehaald`);
-    return null;
+    return [];
   }
   if (left() < 4_000) {
     console.log("Foto zoeken: te weinig tijd over om de foto's te keuren");
-    return null;
+    return [];
   }
 
-  // Claude picks the photo that really shows this dish, or none. It first says of each photo what fills it:
+  // Claude scores each photo and picks the best, or none. It first says of each photo what fills it:
   // without that it once took a dish of rolls with a small bowl of black tapenade for a red tapenade, and turned
   // down eight photos of minestrone at once although three were good.
   const check = await logged("foto kiezen", client.messages.create(
@@ -438,22 +501,23 @@ async function choosePhoto(
   ));
   if (check.stop_reason !== "end_turn") throw new Error(`Fotocheck zonder bruikbaar antwoord (stop_reason ${check.stop_reason})`);
   const text = check.content.find((b) => b.type === "text")?.text ?? "";
-  const { photos: judged = [], choice = 0 } = JSON.parse(text || "{}") as {
+  const { photos = [], choice = 0 } = JSON.parse(text || "{}") as {
     photos?: { photo: number; shows: string; fills: boolean; score: number }[];
     choice?: number;
   };
   // The scores decide, not the choice: with a yes or no per photo the same photo of a red tapenade was taken one time and
   // turned down the next, and Claude sometimes chose a photo it had just judged unsuitable. The choice settles a tie.
-  const good = judged.filter((j) => j.fills && j.score >= 2 && shown[j.photo - 1]);
-  const best = good.filter((j) => j.score === Math.max(...good.map((g) => g.score)));
-  const chosen = (best.find((j) => j.photo === choice) ?? best[0])?.photo ?? 0;
-  const pick = shown[chosen - 1];
+  const judged = photos
+    .filter((j, i) => shown[j.photo - 1] && photos.findIndex((p) => p.photo === j.photo) === i)
+    .map((j) => ({ ...shown[j.photo - 1], ...j }))
+    .sort((a, b) => b.score - a.score || Number(b.photo === choice) - Number(a.photo === choice));
+  const chosen = judged.find(fits)?.photo ?? 0;
   // Best photos first: the log cuts off long lines.
   console.log(
     `Fotocheck "${dish.name_en}" (${dish.looks}), keuze ${chosen}${choice !== chosen ? ` (Claude noemde ${choice})` : ""}:\n` +
-      [...judged].sort((a, b) => b.score - a.score).map((j) => `${j.photo}. ${j.shows} (vult het beeld: ${j.fills ? "ja" : "nee"}, score: ${j.score}) ${shown[j.photo - 1]?.c.link ?? ""}`).join("\n"),
+      judged.map((j) => `${j.photo}. ${j.shows} (vult het beeld: ${j.fills ? "ja" : "nee"}, score: ${j.score}) ${j.c.link}`).join("\n"),
   );
-  return pick ?? null;
+  return judged;
 }
 
 /**
@@ -506,7 +570,8 @@ async function inspectPhotos(
               "zodat je hem gewoon van links naar rechts kunt lezen? Staat de tekst op zijn kant met de bovenkant van de regels naar links, " +
               "dan is dat 90; met de bovenkant naar rechts -90; op zijn kop 180. Staat de tekst al bijna recht, geef dan de kleine schuinte " +
               "(bijvoorbeeld 4 of -3), of 0 als hij recht staat.\n" +
-              "- handwritten: true als het recept (of een groot deel ervan) met de hand geschreven is, false als het gedrukt of getypt is.\n" +
+              "- handwritten: true als het recept of een deel ervan met de hand geschreven is, ook als alleen een paar hoeveelheden met de hand zijn verbeterd. " +
+              "Geef alleen false als je zeker weet dat alles gedrukt of getypt is.\n" +
               `Geef photos: een lijst met ${images.length} ${images.length === 1 ? "item" : "items"}, één per foto, in dezelfde volgorde.`,
           },
         ],
@@ -565,8 +630,16 @@ async function transcribe(client: Anthropic, img: { type: ImageType; data: strin
 /**
  * Reads the (upright) photos as one recipe. Handwritten photos are first written out by Opus;
  * Haiku then gets that text instead of the photo, and fills in the form (and reads printed photos itself).
+ * If Haiku sees handwriting on a photo that was taken for printed, Opus still writes that one out and Haiku fills in
+ * the form again: the first check (on a small photo) once missed a note, and the amounts were read wrong without a warning.
  */
-async function readRecipe(client: Anthropic, images: { type: ImageType; data: string }[], handwritten: boolean[] = []) {
+async function readRecipe(
+  client: Anthropic,
+  images: { type: ImageType; data: string }[],
+  handwritten: boolean[] = [],
+  again = true,
+): Promise<Anthropic.Message & { handwritingUnsure: boolean; dishPhoto?: DishPhoto }> {
+  const start = Date.now();
   const texts = await Promise.all(images.map((img, i) => (handwritten[i] ? transcribe(client, img) : Promise.resolve(null))));
   const anyText = texts.some(Boolean);
   const label = images.length > 1 || anyText;
@@ -593,10 +666,28 @@ async function readRecipe(client: Anthropic, images: { type: ImageType; data: st
     ],
   }));
   // Handwriting that Opus didn't write out was read by the reading model itself, which makes more mistakes: the app says so.
-  return Object.assign(response, { handwritingUnsure: images.some((_, i) => handwritten[i] && !texts[i]) });
+  const result = Object.assign(response, { handwritingUnsure: images.some((_, i) => handwritten[i] && !texts[i]) });
+  if (!again || response.stop_reason !== "end_turn") return result;
+
+  const read = JSON.parse(response.content.find((b) => b.type === "text")?.text || "{}") as Read;
+  const missed = images.map((_, i) => !handwritten[i] && !!read.handwritten?.includes(i + 1));
+  if (!missed.some(Boolean)) return result;
+  // The function may run for two minutes, and looking for a photo still has to follow.
+  const time = Date.now() - start < 45_000;
+  console.log(`Handschrift gemist bij het rechtzetten${time ? ": alsnog uitschrijven" : ", geen tijd meer om het uit te schrijven"}`);
+  if (time) {
+    try {
+      const better = await readRecipe(client, images, images.map((_, i) => handwritten[i] || missed[i]), false);
+      // A picture of the dish can only be found on the photo itself, so that comes from the first time.
+      if (better.stop_reason === "end_turn") return Object.assign(better, { dishPhoto: read.dish_photo });
+    } catch (e) {
+      console.error("Opnieuw lezen mislukt:", e);
+    }
+  }
+  return Object.assign(result, { handwritingUnsure: true });
 }
 
-type Read = { title?: string; servings?: number; ingredients?: { qty: string; unit: string; name: string }[]; steps?: string[]; dish?: Omit<Dish, "title">; dish_photo?: DishPhoto };
+type Read = { handwritten?: number[]; title?: string; servings?: number; ingredients?: { qty: string; unit: string; name: string }[]; steps?: string[]; dish?: Omit<Dish, "title">; dish_photo?: DishPhoto };
 
 /**
  * A recipe without instructions (often a handwritten note with only the ingredients): Claude suggests how to make it.
@@ -671,17 +762,17 @@ export async function POST(request: Request): Promise<Response> {
 
   // Body: { images: [{ type: "image/jpeg", data: "<base64>" }, ...], wantStock?, wantSteps?, orient?, handwritten? }:
   // één of meer pagina's van hetzelfde recept. orient = eerst alleen kijken hoe ze rechtop moeten en of ze
-  // handgeschreven zijn; wantStock = het recept heeft nog geen foto; wantSteps = het recept heeft nog geen bereiding; handwritten = per foto, uit die eerste stap.
+  // handgeschreven zijn; wantStock = hoeveel foto's er hooguit gezocht mogen worden, want het recept heeft er nog geen (true = 1: app van vóór de fotokeuze); wantSteps = het recept heeft nog geen bereiding; handwritten = per foto, uit die eerste stap.
   const body = await request.text();
   if (body.length > MAX_BYTES) return json(413, { error: "te_groot" });
   let images: { type: ImageType; data: string }[];
-  let wantStock = false;
+  let wantStock = 0;
   let wantSteps = false;
   let orient = false;
   let handwritten: boolean[] = [];
   try {
     const parsed = JSON.parse(body) as { images?: unknown; wantStock?: unknown; wantSteps?: unknown; orient?: unknown; handwritten?: unknown };
-    wantStock = parsed.wantStock === true;
+    wantStock = Math.min(MAX_STOCK, Math.max(0, Math.floor(Number(parsed.wantStock)) || 0));
     wantSteps = parsed.wantSteps === true;
     orient = parsed.orient === true;
     handwritten = Array.isArray(parsed.handwritten) ? parsed.handwritten.map((h) => h === true) : [];
@@ -739,17 +830,18 @@ export async function POST(request: Request): Promise<Response> {
       return json(422, { error: "onleesbaar" });
     }
     const recipe = JSON.parse(text) as Read;
+    if (response.dishPhoto) recipe.dish_photo = response.dishPhoto;
     if (recipe.dish_photo) recipe.dish_photo = await inPercent(recipe.dish_photo, images);
     // Only look on the internet when the scanned photos show no picture of the dish.
     const dishOnScan = (recipe.dish_photo?.photo ?? 0) >= 1;
     // Both are extras: if one fails, the recipe that was read still goes back.
     const [stock, suggested] = await Promise.all([
       wantStock && !dishOnScan && recipe.dish
-        ? stockPhoto(client, { ...recipe.dish, title: recipe.title ?? "" }).catch((e) => {
+        ? stockPhotos(client, { ...recipe.dish, title: recipe.title ?? "" }, wantStock).catch((e) => {
             console.error("Foto zoeken mislukt:", e);
-            return null;
+            return [];
           })
-        : null,
+        : [],
       wantSteps && !recipe.steps?.length
         ? suggestSteps(client, recipe).catch((e) => {
             console.error("Bereiding voorstellen mislukt:", e);
@@ -757,7 +849,7 @@ export async function POST(request: Request): Promise<Response> {
           })
         : [],
     ]);
-    return json(200, { ...recipe, stock_photo: stock, suggested_steps: suggested, handwriting_unsure: response.handwritingUnsure });
+    return json(200, { ...recipe, ...(wantStock > 1 ? { stock_photos: stock } : { stock_photo: stock[0] ?? null }), suggested_steps: suggested, handwriting_unsure: response.handwritingUnsure });
   } catch (error) {
     await refund();
     if (error instanceof Anthropic.APIError) {
