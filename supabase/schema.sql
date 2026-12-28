@@ -110,7 +110,9 @@ begin
     return new;
   end if;
   if tg_op = 'INSERT' then
-    new.created_by_name := (select display_name from public.profiles where id = coalesce(new.created_by, auth.uid()));
+    -- Bij terugzetten uit een back-up kan wie het plaatste hier (nog) geen account hebben: dan blijft de naam uit de back-up staan.
+    new.created_by_name := coalesce(
+      (select display_name from public.profiles where id = coalesce(new.created_by, auth.uid())), new.created_by_name);
     new.updated_by_name := new.created_by_name;
   else
     new.created_by_name := old.created_by_name;
@@ -251,6 +253,11 @@ begin
     when unique_violation then
       return jsonb_build_object('ok', false, 'error', 'name_taken');
   end;
+  -- Recepten met deze naam die uit een back-up zijn teruggezet toen dit account er nog niet was, horen weer bij deze persoon.
+  perform set_config('ons.reassigning', 'on', true);
+  update public.recipes set created_by = uid, updated_by = uid
+    where created_by is null and lower(created_by_name) = lower(clean_name);
+  perform set_config('ons.reassigning', 'off', true);
   delete from public.join_attempts where user_id = uid;
   return jsonb_build_object('ok', true, 'name', clean_name);
 end;
@@ -399,6 +406,22 @@ on conflict (id) do update
 
 drop policy if exists "kookboek-pdf lezen leden" on storage.objects;
 create policy "kookboek-pdf lezen leden" on storage.objects for select to authenticated using (bucket_id = 'kookboek-pdf' and (select public.is_member()));
+
+-- ============================================================
+-- Back-up: bucket 'kookboek-backup' (niet openbaar)
+-- De wekelijkse functie in Vercel (api/backup.ts) bewaart er met de geheime sleutel alle recepten en foto's in.
+-- Leden mogen alleen lezen; niemand kan een back-up vanuit de app wijzigen of weggooien.
+-- ============================================================
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('kookboek-backup', 'kookboek-backup', false, 52428800, array['application/json', 'image/jpeg', 'image/png', 'image/webp'])
+on conflict (id) do update
+  set public = excluded.public,
+      file_size_limit = excluded.file_size_limit,
+      allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "kookboek-backup lezen leden" on storage.objects;
+create policy "kookboek-backup lezen leden" on storage.objects for select to authenticated using (bucket_id = 'kookboek-backup' and (select public.is_member()));
 
 -- ============================================================
 -- Voedingswaarden: NEVO-online (RIVM) en de koppeling per recept

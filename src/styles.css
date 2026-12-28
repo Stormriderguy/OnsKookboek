@@ -73,7 +73,7 @@ h1 { font-family: var(--display); font-weight: 600; font-style: italic; font-siz
 .nut-grams .in { width: 90px }
 .notes p { margin: 6px 0 0; white-space: pre-wrap; max-width: 65ch }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0 4px }
-.book-pdf { display: flex; flex-direction: column; align-items: flex-start; gap: 6px }
+.book-pdf { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; scroll-margin-bottom: 84px } /* the foot of the menu lies over it */
 .linkish { border: 0; background: none; padding: 0; color: var(--basil); text-decoration: underline; font-size: inherit }
 .linkish:disabled { opacity: .6 }
 .brand-side { display: flex; align-items: center; gap: 10px; align-self: center }

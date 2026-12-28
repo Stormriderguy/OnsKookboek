@@ -4,7 +4,7 @@
 
 Ons Kookboek is een gedeelde recepten-webapp voor familie en vrienden. Iedereen die is uitgenodigd kan recepten toevoegen, bewerken en verwijderen, met ingrediënten, bereidingsstappen en foto's. Ieder heeft eigen favorieten, en je kunt filteren op maaltijd en smaak en zoeken op naam of ingrediënt.
 
-De app draait op **Vercel**, met **Supabase** voor de database, de foto-opslag en het inloggen. Hij is gebouwd en in gebruik. Dit bestand beschrijft de basis; wat er later bij kwam (scannen met Claude, categorieën, notities, voedingswaarden, PDF, snel openen) staat in `OVERDRACHT.md`. Kijk daar voor het onderdeel dat je wijzigt. `kookboek.html` is de eerste versie, een Claude-artifact, en is alleen nog naslag.
+De app draait op **Vercel**, met **Supabase** voor de database, de foto-opslag en het inloggen. Hij is gebouwd en in gebruik. Dit bestand beschrijft de basis; wat er later bij kwam (scannen met Claude, categorieën, notities, voedingswaarden, PDF, back-up, snel openen) staat in `OVERDRACHT.md`. Kijk daar voor het onderdeel dat je wijzigt. `kookboek.html` is de eerste versie, een Claude-artifact, en is alleen nog naslag.
 
 Alle tekst in de app is Nederlands.
 
@@ -56,6 +56,7 @@ Het schema staat in `supabase/schema.sql`; dat bestand is leidend. De eigenaar p
 - `access_code`, `join_attempts`, `scan_usage`: de toegangscode, foute pogingen en de daglimiet voor scannen.
 - `nevo`, `recipe_nutrition`: de voedingswaarden.
 - `photo_choices`: welke passende foto's er na een scan te zien waren en welke gekozen is.
+- Bucket `kookboek-backup`: de wekelijkse back-up van recepten en foto's. Verandert er een tabel met gegevens van gebruikers, neem die dan ook op in `api/_lib/backup.ts` en `scripts/herstel.mjs`.
 
 Beveiliging (Row Level Security op alle tabellen):
 
@@ -88,7 +89,7 @@ VITE_SUPABASE_URL=
 VITE_SUPABASE_ANON_KEY=
 ```
 
-Voorbeeld: `.env.example`. `ANTHROPIC_API_KEY` en `CRON_SECRET` staan alleen in Vercel; `SUPABASE_SECRET_KEY` staat in Vercel en, voor `npm run nevo`, lokaal in `.env`. Zet nooit `VITE_` voor deze drie. Echte sleutels horen niet in Git.
+Voorbeeld: `.env.example`. `ANTHROPIC_API_KEY` en `CRON_SECRET` staan alleen in Vercel; `SUPABASE_SECRET_KEY` staat in Vercel en, voor `npm run nevo` en `npm run herstel`, lokaal in `.env`. Zet nooit `VITE_` voor deze drie. Echte sleutels horen niet in Git.
 
 ## Dit moet blijven werken
 

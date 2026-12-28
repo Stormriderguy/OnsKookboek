@@ -1,10 +1,14 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "functions": {
+    "api/backup.ts": { "maxDuration": 300 },
     "api/pdf.ts": { "maxDuration": 300 },
     "api/scan.ts": { "maxDuration": 120 }
   },
-  "crons": [{ "path": "/api/pdf", "schedule": "0 3 * * 1" }],
+  "crons": [
+    { "path": "/api/pdf", "schedule": "0 3 * * 1" },
+    { "path": "/api/backup", "schedule": "30 3 * * 1" }
+  ],
   "images": {
     "sizes": [320, 480, 640, 1080, 1600],
     "remotePatterns": [

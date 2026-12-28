@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { KINDS, MAINS, MEALS, TASTES, type SortKey } from "../types";
+import { BookBackup } from "./BookBackup";
 import { BookPdf } from "./BookPdf";
 import { FilterIcon } from "./Icons";
 
@@ -218,6 +219,7 @@ export function FilterMenu(p: Props) {
           <div className="menu-sec">
             <span className="flabel">Het hele kookboek</span>
             <BookPdf />
+            <BookBackup />
           </div>
 
           <div className="menu-foot">
