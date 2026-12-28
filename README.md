@@ -84,15 +84,15 @@ Voor de PDF moet `supabase/schema.sql` één keer opnieuw gedraaid worden (nieuw
 
 Er zijn twee soorten back-up. Samen dekken ze een gewist recept én het verlies van het hele Supabase-project.
 
-- **Elke week automatisch:** in de nacht van zondag op maandag bewaart Vercel alle recepten en foto's in Supabase (map `kookboek-backup`, alleen voor leden). Elke back-up blijft 12 weken staan. Elke foto wordt maar één keer bewaard, dus het kost weinig ruimte. In het menu **Filters** zie je wanneer de laatste is gemaakt, en met **Nu maken** maak je er meteen een (hooguit eens per 10 minuten).
+- **Elke week automatisch:** in de nacht van zondag op maandag bewaart Vercel alle recepten en foto's in Supabase (map `kookboek-backup`, alleen voor leden). Er is er altijd maar één: de nieuwe overschrijft de vorige. In het menu **Filters** zie je wanneer de laatste is gemaakt, en met **Nu maken** maak je er meteen een (hooguit eens per 10 minuten).
 - **Zelf bewaren:** met **Filters** → **Back-up downloaden** krijg je een zip-bestand met alle recepten en foto's van dat moment. Doe dit af en toe op de computer en bewaar het bestand buiten Supabase, bijvoorbeeld in OneDrive. Dit is de enige kopie die overblijft als het Supabase-project zelf verdwijnt.
 
-Favorieten zitten er niet in, want die zijn persoonlijk en alle leden kunnen een back-up openen. Een gewist recept blijft nog 12 weken in de back-up staan.
+Favorieten zitten er niet in, want die zijn persoonlijk en alle leden kunnen een back-up openen. Een gewist recept kun je terugzetten tot de volgende back-up; daarna is het ook daar weg. Mis je een recept, zet het dan eerst terug en klik niet op **Nu maken**. Een zip-bestand dat je zelf bewaart, blijft wel zoals het is.
 
 **Een recept terugzetten** doe je op de computer, in de map van het project:
 
 1. Zorg dat `VITE_SUPABASE_URL` en `SUPABASE_SECRET_KEY` in het bestand `.env` staan (net als voor `npm run nevo`) en typ één keer `npm install`.
-2. Typ `npm run herstel`. Je ziet welke recepten wel in een wekelijkse back-up staan, maar niet meer in het kookboek.
+2. Typ `npm run herstel`. Je ziet welke recepten wel in de laatste wekelijkse back-up staan, maar niet meer in het kookboek.
 3. Typ de nummers van de recepten die je terug wilt, of `alles`. Druk je alleen op Enter, dan verandert er niets.
 
 Heb je een zip-bestand, zet dat dan in dezelfde map en typ `npm run herstel` met de naam van het bestand erachter. Een recept dat nog in het kookboek staat, blijft altijd zoals het is, ook als het na de back-up is gewijzigd.

@@ -3,6 +3,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 export const BUCKET_BACKUP = "kookboek-backup";
+/** The one backup in the bucket; each new one takes the place of the last. */
+export const BACKUP_FILE = "kookboek.json";
 /** Folder with the photos, in the bucket and in the zip. A photo keeps its path from the bucket recipe-photos. */
 export const PHOTOS = "fotos/";
 
