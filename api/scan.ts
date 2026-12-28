@@ -195,6 +195,30 @@ async function commons(term: string, ms: number): Promise<Candidate[]> {
   }
 }
 
+/** Pixabay's rules: the same search may only be asked once in 24 hours. Kept as long as this server runs. */
+const pixabayCache = new Map<string, { at: number; photos: Candidate[] }>();
+
+/**
+ * Pixabay: free to use and to change; the picture must be downloaded, not linked to. Only used if PIXABAY_API_KEY is set.
+ * Its keywords are in many languages, so it can be searched in Dutch.
+ */
+async function pixabay(key: string, term: string, lang: "nl" | "en", ms: number): Promise<Candidate[]> {
+  const id = `${lang} ${term}`;
+  const kept = pixabayCache.get(id);
+  if (kept && Date.now() - kept.at < 24 * 3600_000) return kept.photos;
+  const url =
+    `https://pixabay.com/api/?key=${encodeURIComponent(key)}&q=${encodeURIComponent(term)}&lang=${lang}` +
+    "&image_type=photo&safesearch=true&per_page=15";
+  const res = await fetch(url, { headers: UA, signal: AbortSignal.timeout(ms) });
+  if (!res.ok) throw new Error(`Pixabay gaf ${res.status}`);
+  const found = (await res.json()) as { hits?: { pageURL: string; tags?: string; user: string; webformatURL: string; largeImageURL: string }[] };
+  const photos = namedFirst(term, found.hits ?? [], (h) => h.tags).map((h) => ({
+    preview: h.webformatURL, full: h.largeImageURL, credit: h.user, link: h.pageURL, source: "Pixabay",
+  }));
+  pixabayCache.set(id, { at: Date.now(), photos });
+  return photos;
+}
+
 /** Pexels (free to use and to change). Only used if PEXELS_API_KEY is set (Pexels gave out no new keys on 8 Nov 2026). */
 async function pexels(key: string, term: string, ms: number): Promise<Candidate[]> {
   const url = `https://api.pexels.com/v1/search?query=${encodeURIComponent(term)}&per_page=4`;
@@ -220,7 +244,7 @@ async function fetchImage(src: string, ms: number, maxBytes: number): Promise<{ 
 
 /**
  * Finds a photo of the dish for a recipe without one. Collects a few candidates from Openverse (all over the
- * internet, Creative Commons) and, if it has a key, Pexels; then Claude looks at them and only a photo
+ * internet, Creative Commons) and, if they have a key, Pixabay and Pexels; then Claude looks at them and only a photo
  * that clearly shows this dish is used. If none does, there is one more round with the German, Dutch and French
  * name, in Openverse and Wikimedia Commons. No photo is better than a wrong one. At most about 35 seconds.
  */
@@ -244,7 +268,7 @@ async function stockPhoto(client: Anthropic, dish: Dish): Promise<StockPhoto | n
     .slice(0, 12);
 
   // 1. Candidates. Openverse first, three search terms at a time (it gets stuck with more), until there are enough.
-  //    Pexels (only with a key) searches at the same time; its photos come after Openverse's.
+  //    Pixabay and Pexels (only with a key) search at the same time. Pixabay gets the ordinary Dutch and English name.
   //    From Vercel's servers Openverse sometimes doesn't answer at all: if a whole round gets no answer, stop asking it.
   const settle = async (jobs: Promise<Candidate[]>[]) => {
     const results = await Promise.allSettled(jobs);
@@ -256,6 +280,12 @@ async function stockPhoto(client: Anthropic, dish: Dish): Promise<StockPhoto | n
   const inTurn = (lists: Candidate[][]) =>
     Array.from({ length: Math.max(0, ...lists.map((l) => l.length)) }, (_, i) => lists.flatMap((l) => l[i] ?? [])).flat();
   const pexKey = process.env.PEXELS_API_KEY;
+  const pixKey = process.env.PIXABAY_API_KEY;
+  const dutch = clean([dish.names_local?.[1] ?? "", dish.title])[0];
+  const english = clean([dish.name_en])[0];
+  const pixabayFound = settle(
+    pixKey ? [...(dutch ? [pixabay(pixKey, dutch, "nl", 6_000)] : []), ...(english ? [pixabay(pixKey, english, "en", 6_000)] : [])] : [],
+  );
   const reserves = settle(pexKey ? terms.slice(0, 8).map((t) => pexels(pexKey, t, 8_000)) : []);
   const lists: Candidate[][] = [];
   let answers = true;
@@ -272,10 +302,15 @@ async function stockPhoto(client: Anthropic, dish: Dish): Promise<StockPhoto | n
     }
   }
   const fromOpenverse = lists.flat().length;
-  const found = [...inTurn(lists), ...inTurn((await reserves).lists)];
+  const fromPixabay = inTurn((await pixabayFound).lists);
+  const fromPexels = inTurn((await reserves).lists);
+  const found = [...fromPixabay.slice(0, 8), ...inTurn(lists), ...fromPexels];
   const seen = new Set<string>();
-  const unique = found.filter((c) => !seen.has(c.full) && seen.add(c.full)).slice(0, 12);
-  console.log(`Foto zoeken: ${fromOpenverse} van Openverse, ${found.length - fromOpenverse} van Pexels (${terms.join(" | ")})`);
+  const unique = found.filter((c) => !seen.has(c.full) && seen.add(c.full)).slice(0, fromPixabay.length ? 16 : 12);
+  console.log(
+    `Foto zoeken: ${fromPixabay.length} van Pixabay (${pixKey ? `${dutch} | ${english}` : "geen sleutel"}), ` +
+      `${fromOpenverse} van Openverse, ${fromPexels.length} van Pexels (${terms.join(" | ")})`,
+  );
   let pick = await choosePhoto(client, dish, unique, left);
 
   // 2. Nothing suitable: once more with the names people elsewhere give their own photos. "herb butter" only gave
