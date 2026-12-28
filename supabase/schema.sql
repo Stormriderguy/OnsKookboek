@@ -462,6 +462,26 @@ create policy "voeding toevoegen leden" on public.recipe_nutrition for insert to
 create policy "voeding wijzigen leden"  on public.recipe_nutrition for update to authenticated using ((select public.is_member())) with check ((select public.is_member()));
 
 -- ============================================================
+-- Fotokeuze na een scan: welke foto's er te zien waren en welke gekozen is.
+-- api/scan.ts zet daarmee bij een volgende scan de foto's voorop die bij de smaak van de gebruikers passen.
+-- Er staat niet bij wie er koos. Zonder deze tabel werkt het scannen gewoon, alleen zonder dit geheugen.
+-- ============================================================
+
+create table if not exists public.photo_choices (
+  id bigint generated always as identity primary key,
+  dish text not null check (length(dish) between 1 and 100),   -- naam van het gerecht in het Engels, zoals Claude die gaf
+  options jsonb not null check (jsonb_typeof(options) = 'array' and length(options::text) < 5000),   -- [{link, shows}], zoals getoond
+  chosen int,                                                  -- plek in options (vanaf 0); leeg = "Geen foto"
+  created_at timestamptz not null default now()
+);
+alter table public.photo_choices enable row level security;
+drop policy if exists "fotokeuze lezen leden" on public.photo_choices;
+drop policy if exists "fotokeuze toevoegen leden" on public.photo_choices;
+create policy "fotokeuze lezen leden"     on public.photo_choices for select to authenticated using ((select public.is_member()));
+create policy "fotokeuze toevoegen leden" on public.photo_choices for insert to authenticated with check ((select public.is_member()));
+grant select, insert on public.photo_choices to authenticated;
+
+-- ============================================================
 -- Realtime: wijzigingen in recepten live doorsturen
 -- ============================================================
 

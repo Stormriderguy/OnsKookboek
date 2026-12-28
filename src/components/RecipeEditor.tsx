@@ -188,7 +188,16 @@ export function RecipeEditor({ recipe: r, copyOf, uid, onCancel, onSaved }: Prop
     // Photos taken out of the recipe are no longer used anywhere.
     const kept = new Set(photos);
     removeFromBucket([...original.current, ...uploadedNow.current].filter((p) => !kept.has(p)));
+    rememberChoice();
     onSaved(data as Recipe, isNew);
+  }
+
+  /** Remembers which of the offered photos was chosen, so the next scan can put better ones first. Not saved? Then the recipe is still fine. */
+  function rememberChoice() {
+    if (!options.length || !dish || (!chosenNow && !noPhoto)) return;
+    db.from("photo_choices")
+      .insert({ dish: dish.slice(0, 100), options: options.map((o) => ({ link: o.link, shows: o.shows.slice(0, 200) })), chosen: chosenNow?.option ?? null })
+      .then(({ error }) => error && console.warn("Fotokeuze niet bewaard:", error.message));
   }
 
   // Scan: read a photo of a paper recipe and fill in what's still empty.
@@ -229,6 +238,7 @@ export function RecipeEditor({ recipe: r, copyOf, uid, onCancel, onSaved }: Prop
 
   // Photos the scan function found on the internet. The user picks one, and only that one is uploaded.
   const [options, setOptions] = useState<StockPhoto[]>([]);
+  const [dish, setDish] = useState("");
   const [chosen, setChosen] = useState<{ option: number; path: string } | null>(null);
   const [noPhoto, setNoPhoto] = useState(false);
   const choiceBox = useRef<HTMLDivElement>(null);
@@ -281,6 +291,7 @@ export function RecipeEditor({ recipe: r, copyOf, uid, onCancel, onSaved }: Prop
 
     if (p.stockPhotos.length && photos.length === 0) {
       setOptions(p.stockPhotos);
+      setDish(p.dish);
       setChosen(null);
       setNoPhoto(false);
       return "Er stond geen foto van het gerecht bij: kies hieronder zelf een passende foto. ";

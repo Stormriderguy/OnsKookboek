@@ -22,6 +22,8 @@ export type ParsedRecipe = {
   dishPhoto: { index: number; left: number; top: number; right: number; bottom: number } | null;
   /** Matching photos to choose one from, best first (base64), found when the recipe had no photo yet. */
   stockPhotos: StockPhoto[];
+  /** The English name of the dish, used to remember which photo was chosen for it. */
+  dish: string;
 };
 
 const UNITS: [RegExp, string][] = [
@@ -177,6 +179,7 @@ export function normalizeParsed(raw: unknown): ParsedRecipe {
     kinds: fromList(r.kinds, KINDS),
     mains: fromList(r.mains, MAINS),
     dishPhoto: dishPhotoOf(r.dish_photo),
+    dish: str((r.dish as { name_en?: unknown } | null | undefined)?.name_en),
     stockPhotos: (Array.isArray(r.stock_photos) ? r.stock_photos : []).flatMap(stockPhotoOf),
     description: str(r.description).slice(0, 400),
     servings: int(r.servings, 99),
