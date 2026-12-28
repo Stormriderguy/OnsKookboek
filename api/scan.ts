@@ -59,10 +59,11 @@ const SCHEMA = {
         search_terms: { type: "array", items: { type: "string" } },
         names_local: { type: "array", items: { type: "string" } },
         looks: { type: "string" },
+        main: { type: "string" },
         striking: { type: "string" },
         striking_terms: { type: "array", items: { type: "string" } },
       },
-      required: ["name_en", "search_terms", "names_local", "looks", "striking", "striking_terms"],
+      required: ["name_en", "search_terms", "names_local", "looks", "main", "striking", "striking_terms"],
       additionalProperties: false,
     },
     dish_photo: {
@@ -102,7 +103,7 @@ Regels:
   - kinds (soort gerecht): ${KINDS.join(", ")}. Meestal 1.
   - mains (hoofdingrediënt): ${MAINS.join(", ")}. Kies Vlees, Kip, Vis of Schaaldieren als dat het hoofdbestanddeel is. Kies Vegetarisch als er geen vlees, kip, vis of schaaldieren in zit, en daarnaast Veganistisch als er ook geen ei, zuivel, honing of andere dierlijke producten in zitten. Kies Ei alleen als ei het hoofdbestanddeel is (zoals een omelet).
 - dish_photo: staat er op een foto een afbeelding van het klaargemaakte gerecht (het eten zelf, bijvoorbeeld de foto naast de tekst in een kookboek, of een foto van het bord)? Geef dan photo = het nummer van die foto (1 voor de eerste) en de randen van alleen die afbeelding van het eten, in hele pixels van die foto: left en right gemeten vanaf de linkerrand, top en bottom vanaf de bovenrand. Neem geen tekst, kantlijn of tafel mee als dat kan. Kies bij meer afbeeldingen de grootste. Is er geen afbeelding van het gerecht, of is het eten maar half of als smal randje te zien (bijvoorbeeld de rand van de volgende pagina), geef dan photo 0 en alle randen 0.
-- dish: zoek uit welk gerecht dit eigenlijk is, aan de hand van de naam, de ingrediënten en de bereiding. Bedenk ook onder welke namen hetzelfde of een vergelijkbaar gerecht in andere landen bekend is: veel gerechten hebben in Engeland, Australië, Amerika, Duitsland of Frankrijk een eigen, bekende naam, en een regionale of oudere naam in het eigen land. name_en: de naam waaronder Engelstaligen dit gerecht kennen (de echte, gangbare naam als die er is, niet een vertaling of omschrijving). search_terms: 4 korte zoektermen van 2 of hooguit 3 woorden om een foto van precies dit gerecht te vinden in een fotobank, de meest precieze eerst: eerst de bekende namen van het gerecht in andere landen (in die taal, bijvoorbeeld Engels of Duits), daarna een korte Engelse omschrijving van het eten zoals "potato gratin". Fotobanken vinden niets bij lange zoektermen. Geen merknamen. names_local: de gewone naam van ditzelfde gerecht in het Duits, Nederlands en Frans, in die volgorde, elk 1 of 2 woorden, zoals mensen het bij hun eigen foto zetten: bij kruidenboter "Kräuterbutter", "kruidenboter" en "beurre persillé". Is het een eigen variant, neem dan de naam van het gewone gerecht: bij een salade met gerookte kip en mango "Hähnchensalat", "kipsalade" en "salade de poulet". looks: in één Engelse zin hoe het klaargemaakte gerecht eruitziet (vorm, kleur, hoe het wordt opgediend), met de kleur die bij deze ingrediënten hoort: tapenade van vooral zongedroogde tomaten is rood, niet zwart. striking: het ene ingrediënt, in 1 of 2 Engelse woorden, dat je bij dit gerecht meteen ziet en dat je op een foto zou missen: bij een salade met gerookte kip en mango "mango". Neem alleen iets dat dit gerecht anders maakt dan het gewone gerecht; anders leeg, zoals bij kruidenboter of goulashsoep. striking_terms: is striking ingevuld, dan het soort gerecht met alleen dat ingrediënt erbij, zo kort mogelijk, eerst in het Engels en dan in het Nederlands: "mango salad" en "mangosalade". Anders een lege lijst.`;
+- dish: zoek uit welk gerecht dit eigenlijk is, aan de hand van de naam, de ingrediënten en de bereiding. Bedenk ook onder welke namen hetzelfde of een vergelijkbaar gerecht in andere landen bekend is: veel gerechten hebben in Engeland, Australië, Amerika, Duitsland of Frankrijk een eigen, bekende naam, en een regionale of oudere naam in het eigen land. name_en: de naam waaronder Engelstaligen dit gerecht kennen (de echte, gangbare naam als die er is, niet een vertaling of omschrijving). search_terms: 4 korte zoektermen van 2 of hooguit 3 woorden om een foto van precies dit gerecht te vinden in een fotobank, de meest precieze eerst: eerst de bekende namen van het gerecht in andere landen (in die taal, bijvoorbeeld Engels of Duits), daarna een korte Engelse omschrijving van het eten zoals "potato gratin". Fotobanken vinden niets bij lange zoektermen. Geen merknamen. names_local: de gewone naam van ditzelfde gerecht in het Duits, Nederlands en Frans, in die volgorde, elk 1 of 2 woorden, zoals mensen het bij hun eigen foto zetten: bij kruidenboter "Kräuterbutter", "kruidenboter" en "beurre persillé". Is het een eigen variant, neem dan de naam van het gewone gerecht: bij een salade met gerookte kip en mango "Hähnchensalat", "kipsalade" en "salade de poulet". looks: in één Engelse zin hoe het klaargemaakte gerecht eruitziet (vorm, kleur, hoe het wordt opgediend), met de kleur die bij deze ingrediënten hoort: tapenade van vooral zongedroogde tomaten is rood, niet zwart. main: het hoofdingrediënt dat in de naam van het gerecht zit en dat je op een foto moet kunnen zien, in 1 Engels woord, zoals het los bekend is: bij een salade met gerookte kip "chicken". Leeg als de naam geen ingrediënt noemt dat je kunt herkennen, zoals bij goulashsoep, minestrone of tapenade. striking: het ene ingrediënt, in 1 of 2 Engelse woorden, dat je bij dit gerecht meteen ziet en dat je op een foto zou missen: bij een salade met gerookte kip en mango "mango". Neem alleen iets dat dit gerecht anders maakt dan het gewone gerecht; anders leeg, zoals bij kruidenboter of goulashsoep. striking_terms: is striking ingevuld, dan het soort gerecht met alleen dat ingrediënt erbij, zo kort mogelijk, eerst in het Engels en dan in het Nederlands: "mango salad" en "mangosalade". Anders een lege lijst.`;
 
 const MORE_PAGES = `Er zijn meerdere foto's. Samen vormen ze één recept, bijvoorbeeld pagina 1 en 2, of een foto van de ingrediënten en een van de bereiding. Geef één recept terug:
 - Neem elk ingrediënt maar één keer op, ook als het op meer foto's te zien is.
@@ -126,17 +127,17 @@ function rpc(name: string, token: string) {
 type StockPhoto = { type: string; data: string; credit: string; link: string; source: string; shows: string };
 
 /** What the reading step found out about the dish, used to find and check a photo. */
-type Dish = { title: string; name_en: string; search_terms: string[]; names_local?: string[]; looks: string; striking?: string; striking_terms?: string[] };
+type Dish = { title: string; name_en: string; search_terms: string[]; names_local?: string[]; looks: string; main?: string; striking?: string; striking_terms?: string[] };
 
 /**
  * A photo that might show the dish: a small preview for checking, and the bigger picture to keep. The id is only for
- * photo banks that give the same photo a different address in each search. maker: empty if unknown.
+ * photo banks that give the same photo a different address in each search. maker: empty if unknown. tags: Pixabay's keywords.
  */
-type Candidate = { id?: string; preview: string; full: string; maker: string; credit: string; link: string; source: string };
+type Candidate = { id?: string; tags?: string; preview: string; full: string; maker: string; credit: string; link: string; source: string };
 
 /**
  * A photo Claude looked at. fills: the dish itself is what you see; score: 0 (something else) to 3 (this dish).
- * striking: you can see the ingredient that sets this dish apart (Dish.striking).
+ * main, striking: you can see that ingredient of the dish (Dish.main, Dish.striking). complete: nothing of those two is missing.
  * before: what a user did with this photo the last time it was offered for this dish.
  */
 type Judged = {
@@ -145,7 +146,9 @@ type Judged = {
   shows: string;
   fills: boolean;
   score: number;
+  main?: boolean;
   striking?: boolean;
+  complete: boolean;
   before?: "gekozen" | "niet gekozen";
 };
 
@@ -284,12 +287,12 @@ async function pixabay(key: string, term: string, lang: "nl" | "en", ms: number)
   if (kept && Date.now() - kept.at < 24 * 3600_000) return kept.photos;
   const url =
     `https://pixabay.com/api/?key=${encodeURIComponent(key)}&q=${encodeURIComponent(term)}&lang=${lang}` +
-    "&image_type=photo&safesearch=true&per_page=15";
+    "&image_type=photo&safesearch=true&per_page=30";
   const res = await fetch(url, { headers: UA, signal: AbortSignal.timeout(ms) });
   if (!res.ok) throw new Error(`Pixabay gaf ${res.status}`);
   const found = (await res.json()) as { hits?: { id: number; pageURL: string; tags?: string; user: string; webformatURL: string; largeImageURL: string }[] };
   const photos = namedFirst(term, found.hits ?? [], (h) => h.tags).map((h) => ({
-    id: `pixabay ${h.id}`, preview: h.webformatURL, full: h.largeImageURL, maker: h.user, credit: h.user, link: h.pageURL, source: "Pixabay",
+    id: `pixabay ${h.id}`, tags: h.tags, preview: h.webformatURL, full: h.largeImageURL, maker: h.user, credit: h.user, link: h.pageURL, source: "Pixabay",
   }));
   pixabayCache.set(id, { at: Date.now(), photos });
   return photos;
@@ -366,7 +369,10 @@ async function stockPhotos(client: Anthropic, dish: Dish, count: number, earlier
   const pixKey = process.env.PIXABAY_API_KEY;
   const dutch = clean([dish.names_local?.[1] ?? "", dish.title])[0];
   const english = clean([dish.name_en])[0];
-  const asks: [string | undefined, "nl" | "en"][] = [[special[1], "nl"], [special[0], "en"], [dutch, "nl"], [english, "en"]];
+  // "chicken mango salad", if both are known: gives the chicken with mango salad that "mango salad" doesn't.
+  const both = clean([dish.main ?? "", dish.striking ?? ""]);
+  const together = both.length === 2 && special[0] ? `${both[0]} ${special[0]}` : undefined;
+  const asks: [string | undefined, "nl" | "en"][] = [[together, "en"], [special[1], "nl"], [special[0], "en"], [dutch, "nl"], [english, "en"]];
   const pixabayFound = settle(pixKey ? asks.flatMap(([term, lang]) => (term ? [pixabay(pixKey, term, lang, 6_000)] : [])) : []);
   const reserves = settle(pexKey ? terms.slice(0, 8).map((t) => pexels(pexKey, t, 8_000)) : []);
   const lists: Candidate[][] = [];
@@ -385,10 +391,15 @@ async function stockPhotos(client: Anthropic, dish: Dish, count: number, earlier
   }
   const fromOpenverse = lists.flat().length;
   // The Dutch and the English search often find the same photo, each with its own address. Counted twice, eight places held four photos.
-  const fromPixabay = inTurn((await pixabayFound).lists).filter(once());
+  // Photos with both the main and the striking ingredient as keywords go first: the only salad with chicken and mango was
+  // number 11 for "mango salad", and just the first two of each search get a place.
+  const fromPix = (await pixabayFound).lists;
+  const hasBoth = (c: Candidate) => both.length === 2 && both.every((w) => c.tags?.toLowerCase().includes(w));
+  const fromPixabay = [...inTurn(fromPix.map((l) => l.filter(hasBoth))).slice(0, 4), ...inTurn(fromPix)].filter(once());
   const fromPexels = inTurn((await reserves).lists);
-  const found = [...fromPixabay.slice(0, 8), ...inTurn(lists), ...fromPexels];
-  const unique = found.filter(once()).slice(0, fromPixabay.length ? 16 : 12);
+  const places = together ? 10 : 8;
+  const found = [...fromPixabay.slice(0, places), ...inTurn(lists), ...fromPexels];
+  const unique = found.filter(once()).slice(0, fromPixabay.length ? places + 8 : 12);
   console.log(
     `Foto zoeken: ${fromPixabay.length} van Pixabay (${pixKey ? asks.flatMap(([term]) => term ?? []).join(" | ") : "geen sleutel"}), ` +
       `${fromOpenverse} van Openverse, ${fromPexels.length} van Pexels (${terms.join(" | ")})`,
@@ -434,25 +445,31 @@ async function stockPhotos(client: Anthropic, dish: Dish, count: number, earlier
 
 /**
  * The photos to offer, best first: first the ones that clearly show this dish, then the ones that look like it, last
- * the ones where it lies small next to other food. Within each group the photos with the striking ingredient go first:
- * without the mango none of five chicken salads was right. The makers take turns: photo banks have whole series of the
- * same bowl of soup, and then there is nothing to choose. The photo someone chose for this dish before comes first of
- * all; the ones they passed over make room for photos nobody has seen yet.
+ * the ones where it lies small next to other food. Within each group:
+ * - The ones passed over for this dish before go last: they make room for photos nobody has seen yet.
+ * - Photos with everything you expect go first: a chicken salad without mango wasn't right, and a mango salad without
+ *   chicken wasn't either. That also goes before the photo chosen last time, which may have been the best of a poor lot.
+ * - Then the photo someone chose for this dish before, and then the ones with the striking ingredient.
+ * - The makers take turns: photo banks have whole series of the same bowl of soup, and then there is nothing to choose.
  */
 function varied(judged: Judged[]): Judged[] {
   const group = (j: Judged) => (fits(j) ? 0 : j.fills ? 1 : 2);
-  const seen = (j: Judged) => (j.before === "gekozen" ? 0 : j.before ? 2 : 1);
+  const place = (a: Judged, b: Judged) =>
+    group(a) - group(b) ||
+    Number(a.before === "niet gekozen") - Number(b.before === "niet gekozen") ||
+    Number(b.complete) - Number(a.complete) ||
+    Number(b.before === "gekozen") - Number(a.before === "gekozen");
   const turns = new Map<string, number>();
   return judged
     .filter((j) => j.score >= 1 || fits(j))
-    .sort((a, b) => group(a) - group(b) || seen(a) - seen(b) || Number(!!b.striking) - Number(!!a.striking) || b.score - a.score)
+    .sort((a, b) => place(a, b) || Number(!!b.striking) - Number(!!a.striking) || b.score - a.score)
     .map((j) => {
       const maker = `${j.c.source} ${j.c.maker}`;
       const turn = j.c.maker ? (turns.get(maker) ?? 0) : 0;
       turns.set(maker, turn + 1);
       return { j, turn };
     })
-    .sort((a, b) => group(a.j) - group(b.j) || seen(a.j) - seen(b.j) || a.turn - b.turn)
+    .sort((a, b) => place(a.j, b.j) || a.turn - b.turn)
     .map(({ j }) => j);
 }
 
@@ -497,7 +514,9 @@ async function judgePhotos(client: Anthropic, dish: Dish, unique: Candidate[], c
     return [];
   }
 
+  const main = dish.main?.trim();
   const striking = dish.striking?.trim();
+  const expected = [main, striking].filter(Boolean).join(" of ");
 
   // Claude scores each photo and picks the best, or none. It first says of each photo what fills it:
   // without that it once took a dish of rolls with a small bowl of black tapenade for a red tapenade, and turned
@@ -520,11 +539,12 @@ async function judgePhotos(client: Anthropic, dish: Dish, unique: Candidate[], c
                   properties: {
                     photo: { type: "integer" },
                     shows: { type: "string" },
+                    ...(main && { main: { type: "boolean" } }),
                     ...(striking && { striking: { type: "boolean" } }),
                     fills: { type: "boolean" },
                     score: { type: "integer", enum: [0, 1, 2, 3] },
                   },
-                  required: ["photo", "shows", ...(striking ? ["striking"] : []), "fills", "score"],
+                  required: ["photo", "shows", ...(main ? ["main"] : []), ...(striking ? ["striking"] : []), "fills", "score"],
                   additionalProperties: false,
                 },
               },
@@ -550,10 +570,11 @@ async function judgePhotos(client: Anthropic, dish: Dish, unique: Candidate[], c
                 "Welke foto is geschikt als foto bij dit recept? Beoordeel in photos eerst elke foto apart:\n" +
                 "- photo: het nummer van de foto.\n" +
                 "- shows: in hooguit 12 woorden wat het grootste deel van het beeld vult en welke kleur dat heeft.\n" +
+                (main ? `- main: true als er duidelijk ${main} op de foto te zien is.\n` : "") +
                 (striking ? `- striking: true als er duidelijk ${striking} op de foto te zien is.\n` : "") +
                 "- fills: true als dit gerecht zelf is wat je bij shows noemt. Ligt het klein op of naast ander eten, dan false: een biefstuk met een klontje kruidenboter is een foto van biefstuk, niet van kruidenboter. Een smeersel op brood of toast telt wel als het gerecht zelf.\n" +
                 "- score: hoe goed de foto bij dit recept past.\n" +
-                "  3 = dit gerecht, in dezelfde kleur en met ongeveer dezelfde ingrediënten.\n" +
+                `  3 = dit gerecht, in dezelfde kleur en met ongeveer dezelfde ingrediënten.${expected ? ` Zie je geen ${expected}, dan hooguit 2.` : ""}\n` +
                 "  2 = hetzelfde soort gerecht, met andere groenten, ander fruit, een andere garnering of een iets andere kleur. Wie dit recept opent, vindt de foto logisch. Bijvoorbeeld een salade met kip zonder de mango uit het recept, of toast met een donkerder rode tapenade.\n" +
                 "  1 = lijkt erop, maar het is een ander gerecht of een duidelijk andere variant, zoals zwarte olijventapenade bij een rode tapenade.\n" +
                 "  0 = iets anders, of een foto met mensen, gebouwen, grote tekst, een logo of een verpakking, of een onscherpe of donkere foto.\n\n" +
@@ -570,7 +591,7 @@ async function judgePhotos(client: Anthropic, dish: Dish, unique: Candidate[], c
   if (check.stop_reason !== "end_turn") throw new Error(`Fotocheck zonder bruikbaar antwoord (stop_reason ${check.stop_reason})`);
   const text = check.content.find((b) => b.type === "text")?.text ?? "";
   const { photos = [], choice = 0 } = JSON.parse(text || "{}") as {
-    photos?: { photo: number; shows: string; striking?: boolean; fills: boolean; score: number }[];
+    photos?: { photo: number; shows: string; main?: boolean; striking?: boolean; fills: boolean; score: number }[];
     choice?: number;
   };
   // The scores decide, not the choice: with a yes or no per photo the same photo of a red tapenade was taken one time and
@@ -581,13 +602,18 @@ async function judgePhotos(client: Anthropic, dish: Dish, unique: Candidate[], c
   };
   const judged = photos
     .filter((j, i) => shown[j.photo - 1] && photos.findIndex((p) => p.photo === j.photo) === i)
-    .map((j) => ({ ...shown[j.photo - 1], ...j, before: before(shown[j.photo - 1].c.link) }))
+    .map((j) => ({
+      ...shown[j.photo - 1],
+      ...j,
+      complete: (!main || !!j.main) && (!striking || !!j.striking),
+      before: before(shown[j.photo - 1].c.link),
+    }))
     .sort((a, b) => b.score - a.score || Number(b.photo === choice) - Number(a.photo === choice));
   const chosen = judged.find(fits)?.photo ?? 0;
   // Best photos first: the log cuts off long lines.
   console.log(
     `Fotocheck "${dish.name_en}" (${dish.looks}), keuze ${chosen}${choice !== chosen ? ` (Claude noemde ${choice})` : ""}:\n` +
-      judged.map((j) => `${j.photo}. ${j.shows} (vult het beeld: ${j.fills ? "ja" : "nee"}, score: ${j.score}${j.striking ? `, met ${striking}` : ""}${j.before ? `, eerder ${j.before}` : ""}) ${j.c.link}`).join("\n"),
+      judged.map((j) => `${j.photo}. ${j.shows} (vult het beeld: ${j.fills ? "ja" : "nee"}, score: ${j.score}${j.main ? `, met ${main}` : ""}${j.striking ? `, met ${striking}` : ""}${j.before ? `, eerder ${j.before}` : ""}) ${j.c.link}`).join("\n"),
   );
   return judged;
 }
