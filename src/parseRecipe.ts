@@ -55,7 +55,12 @@ function normalizeFractions(s: string): string {
 }
 
 const stripBullet = (s: string) => s.replace(/^[\s\-–—•·*»>]+(?=\S)/, "").trim();
-const QTY = /^(\d+\s*\/\s*\d+|\d+(?:[.,]\d+)?(?:\s*[-–]\s*\d+(?:[.,]\d+)?)?)\s*(.*)$/;
+const NUM = String.raw`(?:\d+\s*\/\s*\d+|\d+(?:[.,]\d+)?)`;
+const QTY = new RegExp(String.raw`^(${NUM}(?:\s*[-–]\s*${NUM})?)\s*(.*)$`);
+/** "± 15 g", "ca. 15 g": said behind the name instead, so the amount still counts along with the servings. */
+const ABOUT = /^(?:±|\+\/-|ca\.?|circa|ongeveer)\s*(?=\d)/i;
+/** "1 à 2" → "1-2". */
+const RANGE = new RegExp(String.raw`^(${NUM})\s*(?:à|á|a|tot)\s*(?=\d)`, "i");
 
 /** One ingredient line ("1½ el olijfolie") split into amount, unit and name. */
 export function parseIngredient(line: string): Ingredient {
@@ -66,9 +71,10 @@ export function parseIngredient(line: string): Ingredient {
     s = s.replace(/[,(]?\s*naar smaak\s*\)?/i, " ").trim();
   }
   let qty = "";
-  const m = s.match(QTY);
+  const about = ABOUT.test(s);
+  const m = s.replace(ABOUT, "").replace(RANGE, "$1-").match(QTY);
   if (m) {
-    qty = m[1].replace(/\s/g, "").replace(".", ",");
+    qty = m[1].replace(/\s/g, "").replace(/\./g, ",");
     s = m[2];
   }
   if (!unit) {
@@ -91,7 +97,7 @@ export function parseIngredient(line: string): Ingredient {
     }
   }
   const name = s.replace(/^(van de|van het|van)\s+/i, "").replace(/[;,.]+$/, "").trim();
-  return { qty, unit, name };
+  return { qty, unit, name: about && name ? `${name} (ongeveer)` : name };
 }
 
 const str = (v: unknown) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim() : "");
@@ -189,7 +195,7 @@ const plain = (s: string) =>
 
 /** Name of an ingredient for comparing: "Kleine rijpe avocado's" and "kleine rijpe avocado" match. */
 const ingredientKey = (name: string) =>
-  plain(name.replace(/['’]s\b/gi, "s"))
+  plain(name.replace(/ \(ongeveer\)$/, "").replace(/['’]s\b/gi, "s"))
     .split(" ")
     .map((w) => (w.length > 4 ? w.replace(/(en|s)$/, "") : w))
     .join(" ");
