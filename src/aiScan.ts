@@ -5,7 +5,7 @@ import { shrink, turnImage } from "./util";
 /** At most this many photos per scan (pages of one recipe). Keeps the request under Vercel's 4.5 MB. */
 export const MAX_SCAN_PHOTOS = 4;
 /** How many matching photos to choose one from, when the scan has no picture of the dish. */
-const STOCK_PHOTOS = 6;
+const STOCK_PHOTOS = 5;
 
 /**
  * Why a scan failed. "weg": the scanner can't be used now (not set up, daily limit reached, Claude unreachable).

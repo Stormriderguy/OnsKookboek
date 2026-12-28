@@ -12,7 +12,7 @@ const READ_MODEL = process.env.SCAN_READ_MODEL?.trim() || MODEL;
 const TRANSCRIBE_MODEL = process.env.SCAN_HANDWRITING_MODEL?.trim() || "claude-opus-5-5";
 const MAX_BYTES = 4.4 * 1024 * 1024; // Vercel accepteert tot 4,5 MB
 const MAX_PHOTOS = 4;
-const MAX_STOCK = 6; // passende foto's om uit te kiezen
+const MAX_STOCK = 5; // passende foto's om uit te kiezen
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"] as const;
 type ImageType = (typeof IMAGE_TYPES)[number];
 
@@ -457,7 +457,7 @@ function varied(judged: Judged[]): Judged[] {
 }
 
 /**
- * At most 900 pixels, as the app stores it: six photos have to fit in one answer (Vercel sends at most 4.5 MB).
+ * At most 900 pixels, as the app stores it: five photos have to fit in one answer (Vercel sends at most 4.5 MB).
  * Null if it can't be used as a recipe photo: a narrow strip or a tiny picture (same limits as cropSmall in src/util.ts).
  */
 async function smaller(img: { type: ImageType; data: string }): Promise<{ type: ImageType; data: string } | null> {
