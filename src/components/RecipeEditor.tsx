@@ -58,6 +58,8 @@ export function RecipeEditor({ recipe: r, copyOf, uid, onCancel, onSaved }: Prop
   const focusLast = useRef<"ing" | "step" | null>(null);
   const ingBox = useRef<HTMLDivElement>(null);
   const stepBox = useRef<HTMLDivElement>(null);
+  /** Steps Claude suggested (key → text), so they make way when a later scan does have the instructions. */
+  const suggestedSteps = useRef(new Map<string, string>());
 
   useEffect(() => {
     if (isNew) titleRef.current?.focus();
@@ -250,7 +252,7 @@ export function RecipeEditor({ recipe: r, copyOf, uid, onCancel, onSaved }: Prop
         return `Er stond geen foto van het gerecht bij, daarom is er een passende foto${by} via ${p.stockPhoto.source} toegevoegd (${kB} kB); haal hem weg als hij niet past. `;
       }
     }
-    return "";
+    return photos.length === 0 && uploading === 0 ? 'Er is nog geen foto van het gerecht; voeg er zelf een toe met "+ Foto toevoegen". ' : "";
   }
 
   async function scanPhotos(files: File[]) {
@@ -258,6 +260,7 @@ export function RecipeEditor({ recipe: r, copyOf, uid, onCancel, onSaved }: Prop
     try {
       const { recipe: p, pages, handwritingUnsure } = await scanWithAI(files, (label) => setScan((s) => ({ ...s, label })), {
         wantStock: photos.length === 0 && uploading === 0,
+        wantSteps: !steps.some((s) => s.text.trim()),
       });
       clearPending();
       const text = parsedAsText(p);
@@ -283,12 +286,17 @@ export function RecipeEditor({ recipe: r, copyOf, uid, onCancel, onSaved }: Prop
         (i) => ({ key: newKey(), qty: i.qty, unit: i.unit, name: i.name }),
       );
       const stepMerge = mergeSteps(
-        steps.filter((s) => s.text.trim()),
+        steps.filter((s) => s.text.trim() && suggestedSteps.current.get(s.key) !== s.text),
         p.steps,
         (text) => ({ key: newKey(), text }),
       );
       if (p.ingredients.length) setIngs(ingMerge.rows.length ? ingMerge.rows : [emptyIng()]);
       if (p.steps.length) setSteps(stepMerge.rows.length ? stepMerge.rows : [emptyStep()]);
+      else if (p.suggestedSteps.length) {
+        const rows = p.suggestedSteps.map((text) => ({ key: newKey(), text }));
+        suggestedSteps.current = new Map(rows.map((s) => [s.key, s.text]));
+        setSteps(rows);
+      }
       const addedIngs = p.ingredients.length - ingMerge.skipped;
       const addedSteps = p.steps.length - stepMerge.skipped;
       const skipped = ingMerge.skipped + stepMerge.skipped;
@@ -303,6 +311,7 @@ export function RecipeEditor({ recipe: r, copyOf, uid, onCancel, onSaved }: Prop
           : `Klaar: ${addedIngs} ingrediënten en ${addedSteps} stappen toegevoegd` +
             (skipped ? ` (${skipped} stond${skipped === 1 ? "" : "en"} er al en ${skipped === 1 ? "is" : "zijn"} overgeslagen)` : "") +
             ". " +
+            (p.suggestedSteps.length ? "Er stond geen bereiding op de foto. De stappen hieronder zijn een voorstel van Claude: controleer ze goed en pas ze aan. " : "") +
             dish +
             (suggested.length ? `Categorieën voorgesteld: ${suggested.join(", ")}. ` : "") +
             (handwritingUnsure ? "Is dit recept met de hand geschreven? Controleer dan de naam en de hoeveelheden extra goed. " : "") +
