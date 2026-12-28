@@ -48,13 +48,18 @@ export function BookBackup() {
         {busy === "download" ? "Even geduld…" : "Back-up downloaden"}
       </button>
       <span className="hint">
-        <span role="status">{note || status}</span>{" "}
-        {last !== undefined && !note && (
-          <button className="linkish" type="button" onClick={make}>
-            Nu maken
+        {status}{" "}
+        {last !== undefined && (
+          <button className="linkish" type="button" onClick={make} disabled={!!busy}>
+            {busy === "make" ? "Bezig…" : "Nu maken"}
           </button>
         )}
       </span>
+      {note && (
+        <span className="hint" role="status">
+          {note}
+        </span>
+      )}
     </div>
   );
 }
