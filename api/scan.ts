@@ -32,6 +32,7 @@ const pick = (list: string[]) => ({ type: "array", items: { type: "string", enum
 const SCHEMA = {
   type: "object",
   properties: {
+    handwritten: { type: "array", items: { type: "integer" } },
     meals: pick(MEALS),
     tastes: pick(TASTES),
     kinds: pick(KINDS),
@@ -74,13 +75,14 @@ const SCHEMA = {
       additionalProperties: false,
     },
   },
-  required: ["title", "description", "servings", "minutes", "ingredients", "steps", "meals", "tastes", "kinds", "mains", "dish", "dish_photo"],
+  required: ["handwritten", "title", "description", "servings", "minutes", "ingredients", "steps", "meals", "tastes", "kinds", "mains", "dish", "dish_photo"],
   additionalProperties: false,
 };
 
 const PROMPT = `Je krijgt een foto van een recept, bijvoorbeeld een pagina uit een kookboek. Lees de tekst en geef het recept terug als JSON.
 
 Regels:
+- handwritten: de nummers van de foto's (1 voor de eerste) waarop het recept of een deel ervan met de hand geschreven is, ook als alleen een paar hoeveelheden met de hand zijn verbeterd. Is alles gedrukt of getypt, geef dan een lege lijst.
 - Neem de tekst letterlijk over, in de taal van de foto. Verzin niets, vertaal niets en vul niets aan.
 - De foto kan gedraaid of scheef zijn (de tekst staat bijvoorbeeld op zijn kant). Lees de tekst in de juiste leesrichting.
 - Handgeschreven tekst: lees een onduidelijk woord als het woord dat in dit recept past, zoals een bestaand ingrediënt of een bestaande eenheid. Is een getal doorgestreept en verbeterd, neem dan het verbeterde getal.
@@ -506,7 +508,8 @@ async function inspectPhotos(
               "zodat je hem gewoon van links naar rechts kunt lezen? Staat de tekst op zijn kant met de bovenkant van de regels naar links, " +
               "dan is dat 90; met de bovenkant naar rechts -90; op zijn kop 180. Staat de tekst al bijna recht, geef dan de kleine schuinte " +
               "(bijvoorbeeld 4 of -3), of 0 als hij recht staat.\n" +
-              "- handwritten: true als het recept (of een groot deel ervan) met de hand geschreven is, false als het gedrukt of getypt is.\n" +
+              "- handwritten: true als het recept of een deel ervan met de hand geschreven is, ook als alleen een paar hoeveelheden met de hand zijn verbeterd. " +
+              "Geef alleen false als je zeker weet dat alles gedrukt of getypt is.\n" +
               `Geef photos: een lijst met ${images.length} ${images.length === 1 ? "item" : "items"}, één per foto, in dezelfde volgorde.`,
           },
         ],
@@ -565,8 +568,16 @@ async function transcribe(client: Anthropic, img: { type: ImageType; data: strin
 /**
  * Reads the (upright) photos as one recipe. Handwritten photos are first written out by Opus;
  * Haiku then gets that text instead of the photo, and fills in the form (and reads printed photos itself).
+ * If Haiku sees handwriting on a photo that was taken for printed, Opus still writes that one out and Haiku fills in
+ * the form again: the first check (on a small photo) once missed a note, and the amounts were read wrong without a warning.
  */
-async function readRecipe(client: Anthropic, images: { type: ImageType; data: string }[], handwritten: boolean[] = []) {
+async function readRecipe(
+  client: Anthropic,
+  images: { type: ImageType; data: string }[],
+  handwritten: boolean[] = [],
+  again = true,
+): Promise<Anthropic.Message & { handwritingUnsure: boolean; dishPhoto?: DishPhoto }> {
+  const start = Date.now();
   const texts = await Promise.all(images.map((img, i) => (handwritten[i] ? transcribe(client, img) : Promise.resolve(null))));
   const anyText = texts.some(Boolean);
   const label = images.length > 1 || anyText;
@@ -593,10 +604,28 @@ async function readRecipe(client: Anthropic, images: { type: ImageType; data: st
     ],
   }));
   // Handwriting that Opus didn't write out was read by the reading model itself, which makes more mistakes: the app says so.
-  return Object.assign(response, { handwritingUnsure: images.some((_, i) => handwritten[i] && !texts[i]) });
+  const result = Object.assign(response, { handwritingUnsure: images.some((_, i) => handwritten[i] && !texts[i]) });
+  if (!again || response.stop_reason !== "end_turn") return result;
+
+  const read = JSON.parse(response.content.find((b) => b.type === "text")?.text || "{}") as Read;
+  const missed = images.map((_, i) => !handwritten[i] && !!read.handwritten?.includes(i + 1));
+  if (!missed.some(Boolean)) return result;
+  // The function may run for two minutes, and looking for a photo still has to follow.
+  const time = Date.now() - start < 45_000;
+  console.log(`Handschrift gemist bij het rechtzetten${time ? ": alsnog uitschrijven" : ", geen tijd meer om het uit te schrijven"}`);
+  if (time) {
+    try {
+      const better = await readRecipe(client, images, images.map((_, i) => handwritten[i] || missed[i]), false);
+      // A picture of the dish can only be found on the photo itself, so that comes from the first time.
+      if (better.stop_reason === "end_turn") return Object.assign(better, { dishPhoto: read.dish_photo });
+    } catch (e) {
+      console.error("Opnieuw lezen mislukt:", e);
+    }
+  }
+  return Object.assign(result, { handwritingUnsure: true });
 }
 
-type Read = { title?: string; servings?: number; ingredients?: { qty: string; unit: string; name: string }[]; steps?: string[]; dish?: Omit<Dish, "title">; dish_photo?: DishPhoto };
+type Read = { handwritten?: number[]; title?: string; servings?: number; ingredients?: { qty: string; unit: string; name: string }[]; steps?: string[]; dish?: Omit<Dish, "title">; dish_photo?: DishPhoto };
 
 /**
  * A recipe without instructions (often a handwritten note with only the ingredients): Claude suggests how to make it.
@@ -739,6 +768,7 @@ export async function POST(request: Request): Promise<Response> {
       return json(422, { error: "onleesbaar" });
     }
     const recipe = JSON.parse(text) as Read;
+    if (response.dishPhoto) recipe.dish_photo = response.dishPhoto;
     if (recipe.dish_photo) recipe.dish_photo = await inPercent(recipe.dish_photo, images);
     // Only look on the internet when the scanned photos show no picture of the dish.
     const dishOnScan = (recipe.dish_photo?.photo ?? 0) >= 1;
