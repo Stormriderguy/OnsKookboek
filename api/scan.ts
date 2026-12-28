@@ -382,8 +382,8 @@ async function choosePhoto(
                 type: "array",
                 items: {
                   type: "object",
-                  properties: { photo: { type: "integer" }, shows: { type: "string" }, fills: { type: "boolean" }, matches: { type: "boolean" } },
-                  required: ["photo", "shows", "fills", "matches"],
+                  properties: { photo: { type: "integer" }, shows: { type: "string" }, fills: { type: "boolean" }, score: { type: "integer", enum: [0, 1, 2, 3] } },
+                  required: ["photo", "shows", "fills", "score"],
                   additionalProperties: false,
                 },
               },
@@ -410,10 +410,13 @@ async function choosePhoto(
                 "- photo: het nummer van de foto.\n" +
                 "- shows: in hooguit 12 woorden wat het grootste deel van het beeld vult en welke kleur dat heeft.\n" +
                 "- fills: true als dit gerecht zelf is wat je bij shows noemt. Ligt het klein op of naast ander eten, dan false: een biefstuk met een klontje kruidenboter is een foto van biefstuk, niet van kruidenboter. Een smeersel op brood of toast telt wel als het gerecht zelf.\n" +
-                "- matches: true als het herkenbaar hetzelfde gerecht is, in ongeveer dezelfde kleur. Kleine verschillen mogen, zoals andere groenten in een soep, andere groenten of ander fruit in een salade met kip, een andere garnering of ander servies. Een duidelijk andere variant is false, zoals zwarte olijventapenade bij een rode tapenade.\n\n" +
-                "Geef daarna choice = het nummer van de beste foto waarbij fills en matches allebei true zijn. " +
-                "Kies geen foto met mensen, gebouwen, grote tekst, logo's of verpakkingen, en geen onscherpe of donkere foto. " +
-                "Past er geen, geef dan 0.",
+                "- score: hoe goed de foto bij dit recept past.\n" +
+                "  3 = dit gerecht, in dezelfde kleur en met ongeveer dezelfde ingrediënten.\n" +
+                "  2 = hetzelfde soort gerecht, met andere groenten, ander fruit, een andere garnering of een iets andere kleur. Wie dit recept opent, vindt de foto logisch. Bijvoorbeeld een salade met kip zonder de mango uit het recept, of toast met een donkerder rode tapenade.\n" +
+                "  1 = lijkt erop, maar het is een ander gerecht of een duidelijk andere variant, zoals zwarte olijventapenade bij een rode tapenade.\n" +
+                "  0 = iets anders, of een foto met mensen, gebouwen, grote tekst, een logo of een verpakking, of een onscherpe of donkere foto.\n\n" +
+                "Een foto met score 2 is goed genoeg: die is beter dan geen foto. " +
+                "Geef daarna choice = het nummer van de mooiste foto met de hoogste score waarbij fills true is, of 0 als geen enkele foto met fills true score 2 of 3 heeft.",
             },
           ],
         },
@@ -424,14 +427,18 @@ async function choosePhoto(
   if (check.stop_reason !== "end_turn") throw new Error(`Fotocheck zonder bruikbaar antwoord (stop_reason ${check.stop_reason})`);
   const text = check.content.find((b) => b.type === "text")?.text ?? "";
   const { photos: judged = [], choice = 0 } = JSON.parse(text || "{}") as {
-    photos?: { photo: number; shows: string; fills: boolean; matches: boolean }[];
+    photos?: { photo: number; shows: string; fills: boolean; score: number }[];
     choice?: number;
   };
-  // The choice only counts if Claude's own judgement of that photo agrees with it.
-  const pick = judged.some((j) => j.photo === choice && j.fills && j.matches) ? shown[choice - 1] : undefined;
+  // The scores decide, not the choice: with a yes or no per photo the same photo of a red tapenade was taken one time and
+  // turned down the next, and Claude sometimes chose a photo it had just judged unsuitable. The choice settles a tie.
+  const good = judged.filter((j) => j.fills && j.score >= 2 && shown[j.photo - 1]);
+  const best = good.filter((j) => j.score === Math.max(...good.map((g) => g.score)));
+  const chosen = (best.find((j) => j.photo === choice) ?? best[0])?.photo ?? 0;
+  const pick = shown[chosen - 1];
   console.log(
-    `Fotocheck "${dish.name_en}" (${dish.looks}), keuze ${choice}${choice && !pick ? " (afgekeurd)" : ""}:\n` +
-      judged.map((j) => `${j.photo}. ${j.shows} (vult het beeld: ${j.fills ? "ja" : "nee"}, past: ${j.matches ? "ja" : "nee"}) ${shown[j.photo - 1]?.c.link ?? ""}`).join("\n"),
+    `Fotocheck "${dish.name_en}" (${dish.looks}), keuze ${chosen}${choice !== chosen ? ` (Claude noemde ${choice})` : ""}:\n` +
+      judged.map((j) => `${j.photo}. ${j.shows} (vult het beeld: ${j.fills ? "ja" : "nee"}, score: ${j.score}) ${shown[j.photo - 1]?.c.link ?? ""}`).join("\n"),
   );
   return pick ?? null;
 }
