@@ -241,16 +241,33 @@ async function stockPhoto(client: Anthropic, dish: Dish): Promise<StockPhoto | n
     return null;
   }
 
-  // 3. Claude picks the photo that really shows this dish, or none.
+  // 3. Claude picks the photo that really shows this dish, or none. It first says of each photo what fills it:
+  //    without that it once took a dish of rolls with a small bowl of black tapenade for a red tapenade.
   const check = await logged("foto kiezen", client.messages.create(
     {
       model: MODEL,
-      max_tokens: 2000,
+      max_tokens: 4000,
       output_config: {
         effort: "low",
         format: {
           type: "json_schema",
-          schema: { type: "object", properties: { choice: { type: "integer" } }, required: ["choice"], additionalProperties: false },
+          schema: {
+            type: "object",
+            properties: {
+              photos: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: { photo: { type: "integer" }, shows: { type: "string" }, fills: { type: "boolean" }, matches: { type: "boolean" } },
+                  required: ["photo", "shows", "fills", "matches"],
+                  additionalProperties: false,
+                },
+              },
+              choice: { type: "integer" },
+            },
+            required: ["photos", "choice"],
+            additionalProperties: false,
+          },
         },
       },
       messages: [
@@ -265,9 +282,14 @@ async function stockPhoto(client: Anthropic, dish: Dish): Promise<StockPhoto | n
               type: "text",
               text:
                 `Gerecht: ${dish.title} (in het Engels: ${dish.name_en}). Zo ziet het eruit: ${dish.looks}\n\n` +
-                "Welke foto laat duidelijk precies dit gerecht zien, als hoofdonderwerp, zodat hij geschikt is als foto bij het recept? " +
-                "Kies geen foto met mensen, gebouwen of een ander gerecht als hoofdonderwerp, geen foto met grote tekst, logo's of verpakkingen, en geen onscherpe of donkere foto. " +
-                "Twijfel je, kies dan niets. Geef choice = het nummer van de beste foto, of 0 als geen enkele foto past.",
+                "Welke foto is geschikt als foto bij dit recept? Beoordeel in photos eerst elke foto apart:\n" +
+                "- photo: het nummer van de foto.\n" +
+                "- shows: in hooguit 12 woorden wat het grootste deel van het beeld vult en welke kleur dat heeft.\n" +
+                "- fills: true als dit gerecht zelf het grootste deel van het beeld vult. Staat het er klein bij, bijvoorbeeld in een bakje naast ander eten, dan false. Een smeersel of saus op brood, toast of het bord telt wel als het gerecht zelf.\n" +
+                "- matches: true als de kleur en de zichtbare ingrediënten passen bij hoe het gerecht eruitziet. Hetzelfde soort gerecht in een andere kleur of met een ander hoofdingrediënt is false.\n\n" +
+                "Geef daarna choice = het nummer van de beste foto waarbij fills en matches allebei true zijn. " +
+                "Kies geen foto met mensen, gebouwen, grote tekst, logo's of verpakkingen, en geen onscherpe of donkere foto. " +
+                "Past er geen, of twijfel je, geef dan 0.",
             },
           ],
         },
@@ -277,12 +299,17 @@ async function stockPhoto(client: Anthropic, dish: Dish): Promise<StockPhoto | n
   ));
   if (check.stop_reason !== "end_turn") throw new Error(`Fotocheck zonder bruikbaar antwoord (stop_reason ${check.stop_reason})`);
   const text = check.content.find((b) => b.type === "text")?.text ?? "";
-  const choice = Number((JSON.parse(text || "{}") as { choice?: unknown }).choice);
-  const pick = Number.isInteger(choice) && choice >= 1 ? shown[choice - 1] : undefined;
-  if (!pick) {
-    console.log(`Fotocheck: geen van de ${shown.length} foto's past bij "${dish.name_en}" (${dish.looks}): ${shown.map(({ c }) => c.link).join(" ")}`);
-    return null;
-  }
+  const { photos: judged = [], choice = 0 } = JSON.parse(text || "{}") as {
+    photos?: { photo: number; shows: string; fills: boolean; matches: boolean }[];
+    choice?: number;
+  };
+  // The choice only counts if Claude's own judgement of that photo agrees with it.
+  const pick = judged.some((j) => j.photo === choice && j.fills && j.matches) ? shown[choice - 1] : undefined;
+  console.log(
+    `Fotocheck "${dish.name_en}" (${dish.looks}), keuze ${choice}${choice && !pick ? " (afgekeurd)" : ""}:\n` +
+      judged.map((j) => `${j.photo}. ${j.shows} (vult het beeld: ${j.fills ? "ja" : "nee"}, past: ${j.matches ? "ja" : "nee"}) ${shown[j.photo - 1]?.c.link ?? ""}`).join("\n"),
+  );
+  if (!pick) return null;
 
   // 4. The bigger version of the chosen photo; the preview will do if that fails.
   const big = left() > 2_000 ? await fetchImage(pick.c.full, Math.min(8_000, left()), 2 * 1024 * 1024) : null;
