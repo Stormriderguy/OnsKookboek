@@ -66,7 +66,7 @@ De code staat in [github.com/Stormriderguy/OnsKookboek](https://github.com/Storm
    - `CRON_SECRET`: een zelfbedacht lang wachtwoord (bijvoorbeeld 30 willekeurige letters en cijfers). Vercel stuurt het mee als het de wekelijkse taak start, zodat niemand anders die kan starten. Alleen **Production**, **Sensitive** aan.
    - `PIXABAY_API_KEY` (optioneel, maar aan te raden): gratis sleutel van pixabay.com/api/docs (maak een gratis account; na inloggen staat de sleutel op die pagina), als extra bron voor een passende foto. Pixabay is ook in het Nederlands te doorzoeken. Alleen **Production**, **Sensitive** aan. Zonder deze sleutel werkt alles gewoon.
    - `PEXELS_API_KEY` (optioneel): sleutel van pexels.com/api, als extra bron voor een passende foto naast Openverse. Pexels gaf in november 2026 geen nieuwe sleutels uit; zonder deze sleutel werkt alles gewoon.
-3. Start een nieuwe deploy (**Deployments → ⋯ → Redeploy**), zodat de sleutels worden meegenomen.
+3. Start een nieuwe deploy (**Deployments → ⋯ → Redeploy**), zodat de sleutels worden meegenomen. Kies daarbij de bovenste, nieuwste versie: een oudere kiezen zet die oude versie weer online.
 
 Gebruik nooit de `service_role`- of `secret`-sleutel: die geeft volledige toegang tot de database.
 
