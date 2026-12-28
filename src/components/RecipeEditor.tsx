@@ -256,7 +256,7 @@ export function RecipeEditor({ recipe: r, copyOf, uid, onCancel, onSaved }: Prop
   async function scanPhotos(files: File[]) {
     setScan({ busy: true, label: "Voorbereiden…", note: "", text: "" });
     try {
-      const { recipe: p, pages } = await scanWithAI(files, (label) => setScan((s) => ({ ...s, label })), {
+      const { recipe: p, pages, handwritingUnsure } = await scanWithAI(files, (label) => setScan((s) => ({ ...s, label })), {
         wantStock: photos.length === 0 && uploading === 0,
       });
       clearPending();
@@ -305,6 +305,7 @@ export function RecipeEditor({ recipe: r, copyOf, uid, onCancel, onSaved }: Prop
             ". " +
             dish +
             (suggested.length ? `Categorieën voorgesteld: ${suggested.join(", ")}. ` : "") +
+            (handwritingUnsure ? "Is dit recept met de hand geschreven? Controleer dan de naam en de hoeveelheden extra goed. " : "") +
             "Controleer alles even, de herkenning maakt soms fouten.",
       });
     } catch (e) {

@@ -1,6 +1,7 @@
 // Koppelt ingrediënten aan NEVO-producten, met Claude Haiku (alleen op de server: api/nutrition.ts en api/pdf.ts).
 import Anthropic from "@anthropic-ai/sdk";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { logged } from "./claude.js";
 import type { NevoFood } from "./nutrition.js";
 
 const MODEL = "claude-haiku-5-5";
@@ -34,7 +35,7 @@ export async function linkIngredients(client: Anthropic, db: SupabaseClient, lin
   const list = lines.map((l, i) => `${i + 1}. ${[l.qty, l.unit, l.name].filter(Boolean).join(" ")}`).join("\n");
 
   // 1. Search words in the style of the Dutch food table, and the weight in grams.
-  const first = await client.messages.create({
+  const first = await logged("voeding, zoekwoorden", client.messages.create({
     model: MODEL,
     max_tokens: 8000,
     output_config: {
@@ -69,7 +70,7 @@ export async function linkIngredients(client: Anthropic, db: SupabaseClient, lin
           "- gram: het gewicht in gram van de hele regel (hoeveelheid × eenheid). Reken eenheden om met gangbare gewichten, bijvoorbeeld 1 ei 50 g, 1 el olie 13 g, 1 el suiker 12 g, 1 tl 5 g, 1 teen knoflook 4 g, 1 middelgrote ui 100 g. Bij ml of l: ongeveer 1 g per ml. Staat er geen hoeveelheid, schat dan een gebruikelijke hoeveelheid voor dit recept. Bij \"naar smaak\" of \"snufje\": 1.",
       },
     ],
-  });
+  }));
   const asked = json<{ items?: { zoek?: string[]; gram?: number }[] }>(first).items ?? [];
 
   // 2. Candidates from NEVO for each line.
@@ -78,7 +79,8 @@ export async function linkIngredients(client: Anthropic, db: SupabaseClient, lin
       const words = (asked[i]?.zoek ?? []).filter((w) => typeof w === "string" && w.trim()).slice(0, 3);
       const found = new Map<number, NevoFood>();
       for (const w of words) {
-        const { data } = await db.rpc("nevo_zoek", { term: w.trim(), aantal: 6 });
+        const { data, error } = await db.rpc("nevo_zoek", { term: w.trim(), aantal: 6 });
+        if (error) throw new Error(`NEVO doorzoeken mislukt: ${error.message}`); // otherwise it is saved as "no product fits"
         for (const f of (data as NevoFood[] | null) ?? []) if (found.size < 10) found.set(f.code, f);
       }
       return [...found.values()];
@@ -94,7 +96,7 @@ export async function linkIngredients(client: Anthropic, db: SupabaseClient, lin
       return `${i + 1}. ${[l.qty, l.unit, l.name].filter(Boolean).join(" ")}\n${opts}`;
     })
     .join("\n");
-  const second = await client.messages.create({
+  const second = await logged("voeding, product kiezen", client.messages.create({
     model: MODEL,
     max_tokens: 8000,
     output_config: {
@@ -117,7 +119,7 @@ export async function linkIngredients(client: Anthropic, db: SupabaseClient, lin
           `Geef codes: een lijst met ${lines.length} getallen (de gekozen code of 0), in dezelfde volgorde.`,
       },
     ],
-  });
+  }));
   const codes = json<{ codes?: unknown[] }>(second).codes ?? [];
 
   return lines.map((_, i) => {

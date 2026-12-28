@@ -3,6 +3,7 @@
 // Alleen leden mogen scannen, maximaal 100 keer per dag (zie use_scan in supabase/schema.sql).
 // De API-sleutel staat alleen in Vercel (ANTHROPIC_API_KEY) en komt nooit in de browser.
 import Anthropic from "@anthropic-ai/sdk";
+import { logged } from "./_lib/claude.js";
 
 const MODEL = "claude-haiku-5-5"; // rechtzetten en foto's keuren
 // Lezen van het recept. In Vercel te veranderen met SCAN_READ_MODEL (bijvoorbeeld claude-sonnet-5-5).
@@ -240,7 +241,7 @@ async function stockPhoto(client: Anthropic, dish: Dish): Promise<StockPhoto | n
   }
 
   // 3. Claude picks the photo that really shows this dish, or none.
-  const check = await client.messages.create(
+  const check = await logged("foto kiezen", client.messages.create(
     {
       model: MODEL,
       max_tokens: 2000,
@@ -271,8 +272,8 @@ async function stockPhoto(client: Anthropic, dish: Dish): Promise<StockPhoto | n
         },
       ],
     },
-    { timeout: Math.max(3_000, left()) },
-  );
+    { signal: AbortSignal.timeout(Math.max(3_000, left())) }, // over all tries together; timeout would start again for each try
+  ));
   if (check.stop_reason !== "end_turn") throw new Error(`Fotocheck zonder bruikbaar antwoord (stop_reason ${check.stop_reason})`);
   const text = check.content.find((b) => b.type === "text")?.text ?? "";
   const choice = Number((JSON.parse(text || "{}") as { choice?: unknown }).choice);
@@ -298,7 +299,7 @@ async function inspectPhotos(
   client: Anthropic,
   images: { type: ImageType; data: string }[],
 ): Promise<{ turns: number[]; handwritten: boolean[] }> {
-  const response = await client.messages.create({
+  const response = await logged("rechtzetten", client.messages.create({
     model: MODEL,
     max_tokens: 2000,
     output_config: {
@@ -345,7 +346,7 @@ async function inspectPhotos(
         ],
       },
     ],
-  });
+  }));
   if (response.stop_reason !== "end_turn") throw new Error(`Geen bruikbaar antwoord (stop_reason ${response.stop_reason})`);
   const text = response.content.find((b) => b.type === "text")?.text ?? "";
   const photos = (JSON.parse(text || "{}") as { photos?: unknown }).photos;
@@ -373,7 +374,7 @@ const TRANSCRIBE_PROMPT = `Dit is een foto van een handgeschreven recept. Schrij
  */
 async function transcribe(client: Anthropic, img: { type: ImageType; data: string }): Promise<string | null> {
   try {
-    const response = await client.messages.create({
+    const response = await logged("handschrift uitschrijven", client.messages.create({
       model: TRANSCRIBE_MODEL,
       max_tokens: 8000,
       output_config: { effort: "low" },
@@ -386,9 +387,8 @@ async function transcribe(client: Anthropic, img: { type: ImageType; data: strin
           ],
         },
       ],
-    });
+    }));
     const text = response.content.find((b) => b.type === "text")?.text?.trim();
-    console.log(`Handschrift uitgeschreven door ${response.model}: ${response.usage.input_tokens} in, ${response.usage.output_tokens} uit`);
     return response.stop_reason === "end_turn" && text ? text : null;
   } catch (e) {
     console.error("Uitschrijven mislukt:", e);
@@ -415,7 +415,7 @@ async function readRecipe(client: Anthropic, images: { type: ImageType; data: st
   const extra = anyText
     ? "\n\nVan een handgeschreven foto krijg je de uitgeschreven tekst in plaats van de foto. Neem die tekst over zoals hij is uitgeschreven (ook de naam van het recept); verbeter hem niet. Op zo'n foto staat geen afbeelding van het gerecht."
     : "";
-  const response = await client.messages.create({
+  const response = await logged("recept lezen", client.messages.create({
     model: READ_MODEL,
     max_tokens: 16000,
     output_config: { effort: "medium", format: { type: "json_schema", schema: SCHEMA } },
@@ -425,8 +425,9 @@ async function readRecipe(client: Anthropic, images: { type: ImageType; data: st
         content: [...content, { type: "text", text: (images.length > 1 ? `${PROMPT}\n\n${MORE_PAGES}` : PROMPT) + extra }],
       },
     ],
-  });
-  return Object.assign(response, { transcribed: texts.filter(Boolean).length });
+  }));
+  // Handwriting that Opus didn't write out was read by the reading model itself, which makes more mistakes: the app says so.
+  return Object.assign(response, { handwritingUnsure: images.some((_, i) => handwritten[i] && !texts[i]) });
 }
 
 type DishPhoto = { photo: number; left: number; top: number; right: number; bottom: number };
@@ -500,9 +501,9 @@ export async function POST(request: Request): Promise<Response> {
     try {
       return json(200, await inspectPhotos(new Anthropic({ timeout: 30_000, maxRetries: 1 }), images));
     } catch (e) {
-      // Not being able to check is no reason to stop: read the photos as they are.
+      // Not being able to check is no reason to stop: the app then has the photos read as they are, and says so.
       console.error("Rechtzetten mislukt:", e);
-      return json(200, { turns: images.map(() => 0), handwritten: images.map(() => false) });
+      return json(503, { error: "claude" });
     }
   }
 
@@ -528,7 +529,6 @@ export async function POST(request: Request): Promise<Response> {
       await refund();
       return json(422, { error: "onleesbaar" });
     }
-    console.log(`Scan klaar: ${response.usage.input_tokens} in, ${response.usage.output_tokens} uit`);
     const recipe = JSON.parse(text) as { title?: string; dish?: Omit<Dish, "title">; dish_photo?: DishPhoto };
     if (recipe.dish_photo) recipe.dish_photo = await inPercent(recipe.dish_photo, images);
     // Only look on the internet when the scanned photos show no picture of the dish.
@@ -540,7 +540,7 @@ export async function POST(request: Request): Promise<Response> {
         return null;
       });
     }
-    return json(200, { ...recipe, stock_photo: stock });
+    return json(200, { ...recipe, stock_photo: stock, handwriting_unsure: response.handwritingUnsure });
   } catch (error) {
     await refund();
     if (error instanceof Anthropic.APIError) {
