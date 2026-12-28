@@ -30,10 +30,10 @@ function toBase64(blob: Blob): Promise<{ type: string; data: string }> {
 
 /**
  * Asks the scan function how far each photo must be turned to stand upright, and whether it is handwritten
- * (then Opus writes the text out first). 0 / false for all if that fails.
+ * (then Opus writes the text out first). 0 / false for all, and checked: false, if that fails.
  */
-async function inspectPhotos(files: File[], token: string): Promise<{ turns: number[]; handwritten: boolean[] }> {
-  const none = { turns: files.map(() => 0), handwritten: files.map(() => false) };
+async function inspectPhotos(files: File[], token: string): Promise<{ turns: number[]; handwritten: boolean[]; checked: boolean }> {
+  const none = { turns: files.map(() => 0), handwritten: files.map(() => false), checked: false };
   try {
     const images = await Promise.all(files.map(async (f) => toBase64(await shrink(f, 640))));
     const res = await fetch("/api/scan", {
@@ -47,6 +47,7 @@ async function inspectPhotos(files: File[], token: string): Promise<{ turns: num
     return {
       turns: files.map((_, i) => (Array.isArray(turns) && Number.isFinite(Number(turns[i])) ? Number(turns[i]) : 0)),
       handwritten: files.map((_, i) => Array.isArray(handwritten) && handwritten[i] === true),
+      checked: true,
     };
   } catch {
     return none;
@@ -58,18 +59,19 @@ async function inspectPhotos(files: File[], token: string): Promise<{ turns: num
  * and returns the recipe, read as a whole. Photos that are on their side or crooked are first turned upright.
  * Also returns the pages as they were read (upright), so a picture of the dish can be cut out of them.
  * wantStock: also look for a photo of the dish (the recipe has none yet).
+ * handwritingUnsure: there was, or may have been, handwriting that Opus did not write out first.
  */
 export async function scanWithAI(
   files: File[],
   onStatus: (label: string) => void,
   { wantStock = false }: { wantStock?: boolean } = {},
-): Promise<{ recipe: ParsedRecipe; pages: Blob[] }> {
+): Promise<{ recipe: ParsedRecipe; pages: Blob[]; handwritingUnsure: boolean }> {
   const session = (await supabase?.auth.getSession())?.data.session;
   if (!session) throw new ScanError("weg");
   files = files.slice(0, MAX_SCAN_PHOTOS);
 
   onStatus(files.length > 1 ? "Foto's rechtzetten…" : "Foto rechtzetten…");
-  const { turns, handwritten } = await inspectPhotos(files, session.access_token);
+  const { turns, handwritten, checked } = await inspectPhotos(files, session.access_token);
 
   // With more pages a bit smaller, so everything fits in one request.
   const side = files.length > 2 ? 1400 : 1600;
@@ -97,5 +99,6 @@ export async function scanWithAI(
   }
   if (res.status === 413 || res.status === 415 || res.status === 422) throw new ScanError("mislukt");
   if (!res.ok) throw new ScanError("weg");
-  return { recipe: normalizeParsed(await res.json()), pages };
+  const raw = (await res.json()) as { handwriting_unsure?: unknown };
+  return { recipe: normalizeParsed(raw), pages, handwritingUnsure: !checked || raw.handwriting_unsure === true };
 }

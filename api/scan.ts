@@ -426,7 +426,8 @@ async function readRecipe(client: Anthropic, images: { type: ImageType; data: st
       },
     ],
   }));
-  return Object.assign(response, { transcribed: texts.filter(Boolean).length });
+  // Handwriting that Opus didn't write out was read by the reading model itself, which makes more mistakes: the app says so.
+  return Object.assign(response, { handwritingUnsure: images.some((_, i) => handwritten[i] && !texts[i]) });
 }
 
 type DishPhoto = { photo: number; left: number; top: number; right: number; bottom: number };
@@ -500,9 +501,9 @@ export async function POST(request: Request): Promise<Response> {
     try {
       return json(200, await inspectPhotos(new Anthropic({ timeout: 30_000, maxRetries: 1 }), images));
     } catch (e) {
-      // Not being able to check is no reason to stop: read the photos as they are.
+      // Not being able to check is no reason to stop: the app then has the photos read as they are, and says so.
       console.error("Rechtzetten mislukt:", e);
-      return json(200, { turns: images.map(() => 0), handwritten: images.map(() => false) });
+      return json(503, { error: "claude" });
     }
   }
 
@@ -539,7 +540,7 @@ export async function POST(request: Request): Promise<Response> {
         return null;
       });
     }
-    return json(200, { ...recipe, stock_photo: stock });
+    return json(200, { ...recipe, stock_photo: stock, handwriting_unsure: response.handwritingUnsure });
   } catch (error) {
     await refund();
     if (error instanceof Anthropic.APIError) {
