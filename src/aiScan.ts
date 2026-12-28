@@ -4,6 +4,8 @@ import { shrink, turnImage } from "./util";
 
 /** At most this many photos per scan (pages of one recipe). Keeps the request under Vercel's 4.5 MB. */
 export const MAX_SCAN_PHOTOS = 4;
+/** How many matching photos to choose one from, when the scan has no picture of the dish. */
+const STOCK_PHOTOS = 5;
 
 /**
  * Why a scan failed. "weg": the scanner can't be used now (not set up, daily limit reached, Claude unreachable).
@@ -58,7 +60,7 @@ async function inspectPhotos(files: File[], token: string): Promise<{ turns: num
  * Sends the photos (one or more pages of the same recipe) to the scan function (api/scan.ts on Vercel)
  * and returns the recipe, read as a whole. Photos that are on their side or crooked are first turned upright.
  * Also returns the pages as they were read (upright), so a picture of the dish can be cut out of them.
- * wantStock: also look for a photo of the dish (the recipe has none yet).
+ * wantStock: also look for photos of the dish to choose one from (the recipe has none yet).
  * wantSteps: also suggest instructions if the photos have none (and neither does the recipe yet).
  * handwritingUnsure: there was, or may have been, handwriting that Opus did not write out first.
  */
@@ -92,7 +94,7 @@ export async function scanWithAI(
     res = await fetch("/api/scan", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
-      body: JSON.stringify({ images, wantStock, wantSteps, handwritten }),
+      body: JSON.stringify({ images, wantStock: wantStock ? STOCK_PHOTOS : 0, wantSteps, handwritten }),
       signal: AbortSignal.timeout(150_000),
     });
   } catch {
