@@ -271,7 +271,7 @@ async function stockPhoto(client: Anthropic, dish: Dish): Promise<StockPhoto | n
         },
       ],
     },
-    { timeout: Math.max(3_000, left()) },
+    { signal: AbortSignal.timeout(Math.max(3_000, left())) }, // over all tries together; timeout would start again for each try
   );
   if (check.stop_reason !== "end_turn") throw new Error(`Fotocheck zonder bruikbaar antwoord (stop_reason ${check.stop_reason})`);
   const text = check.content.find((b) => b.type === "text")?.text ?? "";
