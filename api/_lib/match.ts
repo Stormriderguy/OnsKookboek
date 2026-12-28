@@ -78,7 +78,8 @@ export async function linkIngredients(client: Anthropic, db: SupabaseClient, lin
       const words = (asked[i]?.zoek ?? []).filter((w) => typeof w === "string" && w.trim()).slice(0, 3);
       const found = new Map<number, NevoFood>();
       for (const w of words) {
-        const { data } = await db.rpc("nevo_zoek", { term: w.trim(), aantal: 6 });
+        const { data, error } = await db.rpc("nevo_zoek", { term: w.trim(), aantal: 6 });
+        if (error) throw new Error(`NEVO doorzoeken mislukt: ${error.message}`); // otherwise it is saved as "no product fits"
         for (const f of (data as NevoFood[] | null) ?? []) if (found.size < 10) found.set(f.code, f);
       }
       return [...found.values()];
